@@ -1,0 +1,10 @@
+[package]
+name = "sbl-core"
+description = "2D 聲學 FDTD（CPML）與繞射對照理論"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
