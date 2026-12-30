@@ -11,8 +11,6 @@ use std::fmt::Write as _;
 
 /// 附表用的格距：目前的兩倍、目前、一半。
 const DX_SWEEP: [f64; 3] = [1.0 / 35.0, DX, 1.0 / 140.0];
-/// 瀏覽器低解析度版的格距（和 crates/wasm 相同）。
-const DX_WASM: f64 = 1.0 / 32.0;
 /// 找可信上限時多量的頻率。
 const HIGH_FREQS: [f64; 5] = [2000.0, 2500.0, 3150.0, 4000.0, 5000.0];
 const HIGH_PEAK_HZ: f64 = 2000.0;
@@ -185,7 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 附表 2：格距與收斂（含瀏覽器低解析度版）
     let mut sweep = Vec::new();
-    for dx in [DX_WASM, DX_SWEEP[0], DX_SWEEP[1], DX_SWEEP[2]] {
+    for dx in DX_SWEEP {
         let runs = per_height(|h| gate_c(h, dx))?;
         sweep.push((dx, runs.into_iter().flat_map(|r| r.1).collect::<Vec<_>>()));
     }
@@ -211,6 +209,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     writeln!(md, "\n括號內是 dx 對波長的比。")?;
 
+    // 瀏覽器版：直接呼叫 wasm crate 的同一個函式（原生執行）
+    let browser = per_height(|h| {
+        let (s, r) = (SOURCE, RECEIVER);
+        FREQS
+            .iter()
+            .map(|&f| {
+                let sim = sbl_wasm::insertion_loss(h, s.0, s.1, r.0, r.1, f);
+                Ok((f, sim, exact_insertion_loss(&geometry(h), f)?))
+            })
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
     // 附表 3：目前網格能量到多高
     let high = per_height(|h| {
         let setup = BarrierSetup {
@@ -262,7 +271,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "\n以這個標準，目前網格量到可信的最高頻率：{trusted_text} Hz。"
     )?;
 
-    // 附表 4：紀錄長度加倍，結果變多少
+    writeln!(
+        md,
+        "\n### 附表 4：瀏覽器低解析度版（dx = 1/{:.0} m），模擬 − 精確解（dB，不當門檻）\n",
+        1.0 / sbl_wasm::DX
+    )?;
+    writeln!(
+        md,
+        "| 牆高 | 250 Hz | 500 Hz | 1000 Hz | 2000 Hz |\n|---|---|---|---|---|"
+    )?;
+    let mut browser_rows = Vec::new();
+    for (h, row) in HEIGHTS.iter().zip(&browser) {
+        let mut line = format!("| {h} m |");
+        for (f, sim, exact) in row {
+            write!(line, " {:+.2} |", sim - exact)?;
+            browser_rows.push(format!(
+                r#"{{"height_m":{h},"freq_hz":{f},"simulated_db":{sim:.3},"exact_db":{exact:.3}}}"#
+            ));
+        }
+        writeln!(md, "{line}")?;
+    }
+
+    // 紀錄長度加倍，結果變多少
     let longer = per_height(|h| {
         let base = BarrierSetup::new(geometry(h), DX);
         let run = run_barrier(BarrierSetup {
@@ -379,7 +409,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         r#"  "high_frequency": {{"trusted_max_hz":{trusted_text},"cells":[{}]}},"#,
         high_rows.join(",")
     )?;
-    writeln!(j, r#"  "record_length_max_change_db": {length_change:.4}"#)?;
+    writeln!(
+        j,
+        r#"  "browser": {{"dx_m":{},"cells":[{}]}},"#,
+        sbl_wasm::DX,
+        browser_rows.join(",")
+    )?;
+    writeln!(j, r#"  "record_length_max_change_db": {length_change:.6}"#)?;
     writeln!(j, "}}")?;
 
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/data");

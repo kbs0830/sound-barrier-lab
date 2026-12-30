@@ -8,6 +8,7 @@ version.workspace = true
 
 [dependencies]
 sbl-core = { path = "../core" }
+sbl-wasm = { path = "../wasm" }
 
 [lints]
 workspace = true

@@ -6,8 +6,10 @@ use sbl_core::scenario::{BarrierRun, BarrierSetup, run_barrier};
 use sbl_core::theory::Geometry;
 use std::cell::RefCell;
 
-/// 低解析度格距（2000 Hz 一個波長約 5.5 格）。
-pub const DX: f64 = 1.0 / 32.0;
+/// 低解析度格距（2000 Hz 一個波長約 6.9 格）。誤差見 docs/PHYSICS.md。
+pub const DX: f64 = 1.0 / 40.0;
+/// 繞頂路徑外多錄的長度（m）。比驗證版的 14 m 短，換取瀏覽器上的速度。
+const EXTRA_PATH: f64 = 6.0;
 
 thread_local! {
     /// 上一次的幾何與模擬紀錄。同一組幾何換頻率時不重跑。
@@ -39,9 +41,11 @@ pub fn insertion_loss(height: f64, sx: f64, sy: f64, rx: f64, ry: f64, freq: f64
     let key = [height, sx, sy, rx, ry];
     CACHE.with_borrow_mut(|cache| {
         if cache.as_ref().is_none_or(|(k, _)| *k != key) {
-            *cache = run_barrier(BarrierSetup::new(geometry, DX))
-                .ok()
-                .map(|run| (key, run));
+            let setup = BarrierSetup {
+                extra_path: EXTRA_PATH,
+                ..BarrierSetup::new(geometry, DX)
+            };
+            *cache = run_barrier(setup).ok().map(|run| (key, run));
         }
         cache
             .as_ref()
