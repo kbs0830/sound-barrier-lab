@@ -1,0 +1,13 @@
+[package]
+name = "sbl-bench"
+description = "跑 Phase 0 的門檻與附表，輸出 docs/data/phase0.json"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[dependencies]
+sbl-core = { path = "../core" }
+
+[lints]
+workspace = true

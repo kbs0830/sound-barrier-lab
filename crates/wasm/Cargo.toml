@@ -1,0 +1,16 @@
+[package]
+name = "sbl-wasm"
+description = "給瀏覽器用的薄層：低解析度的隔音牆插入損失"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sbl-core = { path = "../core" }
+
+[lints]
+workspace = true
