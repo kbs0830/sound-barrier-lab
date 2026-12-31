@@ -6,6 +6,7 @@
 
 pub mod fdtd;
 pub mod scenario;
+pub mod shot;
 pub mod theory;
 
 /// 聲速（m/s）。假設乾空氣、約 20 °C。

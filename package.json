@@ -15,7 +15,8 @@
     "build:wasm": "node scripts/build-wasm.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src test scripts vite.config.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:gpu": "node scripts/gpu-check.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

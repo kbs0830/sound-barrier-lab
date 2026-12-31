@@ -1,0 +1,248 @@
+// GPU 對照與物理門檻。在真的瀏覽器裡跑（scripts/gpu-check.mjs），不進建置結果。
+// 門檻數字照 docs/PHYSICS.md，不可放寬。
+
+import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
+import { Engine, type ShotInfo } from "../shot.ts";
+import { createSolver, type GpuSolver } from "./solver.ts";
+
+/** 對照容許誤差：任何一格的差 ÷ 接收訊號峰值。理由見 docs/PHYSICS.md 第 5 節。 */
+const LIMIT_MATCH = 1e-4;
+const LIMIT_LEVEL_DB = 0.01;
+const DX = 1 / 70;
+const RHO = 1.204;
+const C = 343;
+
+const exact: Record<number, readonly number[]> = {
+  3: [14.08, 16.92, 19.88, 22.87],
+  4: [16.56, 19.53, 22.53, 25.53],
+  5: [18.42, 21.41, 24.42, 27.43],
+};
+
+export interface Check {
+  name: string;
+  value: string;
+  ok: boolean;
+}
+
+const peakOf = (data: Float32Array) => data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+
+/** 把 GPU 的 vec2 速度拆成 Rust 的兩個陣列順序（最外圈多一排 0）。 */
+function split(v: Float32Array, { nx, ny }: ShotInfo): { vx: Float32Array; vy: Float32Array } {
+  const vx = new Float32Array((nx + 1) * ny);
+  const vy = new Float32Array(nx * (ny + 1));
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      vx[j * (nx + 1) + i] = v[2 * (j * nx + i)]!;
+      vy[j * nx + i] = v[2 * (j * nx + i) + 1]!;
+    }
+  }
+  return { vx, vy };
+}
+
+function difference(a: Float32Array, b: Float32Array, scale: number): { max: number; rms: number } {
+  let max = 0;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i]! - b[i]!) / scale;
+    // NaN 要當成失敗，不能被比較式略過
+    if (!(d <= max)) max = d;
+    sum += d * d;
+  }
+  return { max, rms: Math.sqrt(sum / a.length) };
+}
+
+async function readState(gpu: GpuSolver, info: ShotInfo) {
+  const p = new Float32Array(info.nx * info.ny);
+  const v = new Float32Array(2 * info.nx * info.ny);
+  await gpu.read("p", p);
+  await gpu.read("v", v);
+  return { p, ...split(v, info) };
+}
+
+/** 同一場景、同步數：GPU 與 Rust（單精度）逐格相減。聲場在半途與最後各比一次。 */
+export async function matchCpu(gpu: GpuSolver, engine: Engine, name: string, info: ShotInfo): Promise<Check[]> {
+  gpu.load(engine, info);
+  const half = Math.floor(info.steps * 0.4);
+  const states: Awaited<ReturnType<typeof readState>>[] = [];
+  await gpu.run(half);
+  states.push(await readState(gpu, info));
+  await gpu.run(info.steps);
+  states.push(await readState(gpu, info));
+  const traces = new Float32Array(info.steps * info.receivers);
+  await gpu.read("traces", traces);
+
+  const compare: { label: string; max: number; rms: number }[] = [];
+  const cpuStates = [];
+  for (const steps of [half, info.steps]) {
+    engine.advance(steps - (cpuStates.length ? half : 0));
+    cpuStates.push({ p: engine.view("p").slice(), vx: engine.view("vx").slice(), vy: engine.view("vy").slice() });
+  }
+  const cpuTraces = engine.view("traces").slice();
+  const peak = peakOf(cpuTraces);
+  // 速度乘上 ρc 換成聲壓的單位再比
+  const scales = { p: peak, vx: peak / (RHO * C), vy: peak / (RHO * C) };
+  cpuStates.forEach((cpu, i) => {
+    for (const key of ["p", "vx", "vy"] as const) {
+      const label = `${key}@${i ? info.steps : half}`;
+      compare.push({ label, ...difference(states[i]![key], cpu[key], scales[key]) });
+    }
+  });
+  compare.push({ label: "接收紀錄", ...difference(traces, cpuTraces, peak) });
+
+  let worstDb = 0;
+  const cpuLevels = Array.from({ length: info.receivers }, (_, r) => FREQS.map((f) => engine.level(r, f)));
+  engine.view("traces").set(traces);
+  cpuLevels.forEach((levels, r) =>
+    levels.forEach((level, i) => {
+      const d = Math.abs(engine.level(r, FREQS[i]!) - level);
+      if (!(d <= worstDb)) worstDb = d;
+    }),
+  );
+  return [
+    ...compare.map(({ label, max, rms }) => ({
+      name: `${name} ${label}`,
+      value: `最大 ${max.toExponential(2)}、均方根 ${rms.toExponential(2)}`,
+      ok: max <= LIMIT_MATCH,
+    })),
+    { name: `${name} 聲壓級`, value: `最大差 ${worstDb.toExponential(2)} dB`, ok: worstDb <= LIMIT_LEVEL_DB },
+  ];
+}
+
+async function gateA(gpu: GpuSolver, reference: GpuSolver, engine: Engine): Promise<Check> {
+  const pml = 20;
+  const open = engine.loadGate(1);
+  gpu.load(engine, open);
+  const big = engine.loadGate(2);
+  reference.load(engine, big);
+  const inner = open.nx - 2 * pml;
+  const offset = (big.nx - inner) / 2;
+  const pot = 1 / (2 * RHO * C * C);
+  const kin = RHO / 2;
+  let worst = 0;
+  let peak = 0;
+  // Rust 版每 5 步量一次；讀回很慢，這裡每 40 步量一次
+  for (let n = 0; n <= open.steps; n += 40) {
+    const a = await readState(gpu, open);
+    const b = await readState(reference, big);
+    let error = 0;
+    let energy = 0;
+    for (let j = 0; j < inner; j++) {
+      for (let i = 0; i < inner; i++) {
+        const [ai, aj, bi, bj] = [i + pml, j + pml, i + offset, j + offset];
+        const p = b.p[bj * big.nx + bi]!;
+        const u = b.vx[bj * (big.nx + 1) + bi]!;
+        const v = b.vy[bj * big.nx + bi]!;
+        energy += pot * p * p + kin * (u * u + v * v);
+        const dp = a.p[aj * open.nx + ai]! - p;
+        const du = a.vx[aj * (open.nx + 1) + ai]! - u;
+        const dv = a.vy[aj * open.nx + ai]! - v;
+        error += pot * dp * dp + kin * (du * du + dv * dv);
+      }
+    }
+    worst = Math.max(worst, error);
+    peak = Math.max(peak, energy);
+    await gpu.run(40);
+    await reference.run(40);
+  }
+  const db = 10 * Math.log10(worst / peak);
+  return { name: "A 吸收邊界殘餘反射", value: `${db.toFixed(1)} dB（≤ −40）`, ok: db <= -40 };
+}
+
+async function gateB(gpu: GpuSolver, engine: Engine): Promise<Check[]> {
+  const info = engine.loadGate(0);
+  gpu.load(engine, info);
+  await gpu.run(info.steps);
+  await gpu.finish(engine);
+  return FREQS.map((f) => {
+    const drops = [0, 1].map((r) => engine.level(r, f) - engine.level(r + 1, f));
+    return {
+      name: `B ${f} Hz 距離加倍`,
+      value: `${drops.map((d) => d.toFixed(3)).join("、")} dB（3.01 ± 0.5）`,
+      ok: drops.every((d) => Math.abs(d - 3.01) <= 0.5),
+    };
+  });
+}
+
+async function screenLevels(gpu: GpuSolver, engine: Engine, height: number, dx: number, wall: boolean) {
+  const info = engine.loadScreen(height, dx, wall);
+  gpu.load(engine, info);
+  await gpu.run(info.steps);
+  await gpu.finish(engine);
+  return FREQS.map((f) => engine.level(0, f));
+}
+
+async function gateC(gpu: GpuSolver, engine: Engine): Promise<Check[]> {
+  const out: Check[] = [];
+  const table: number[][] = [];
+  for (const height of HEIGHTS) {
+    const free = await screenLevels(gpu, engine, height, DX, false);
+    const wall = await screenLevels(gpu, engine, height, DX, true);
+    const loss = free.map((v, i) => v - wall[i]!);
+    table.push(loss);
+    FREQS.forEach((f, i) => {
+      const c1 = loss[i]! - exact[height]![i]!;
+      const c2 = loss[i]! - maekawa(defaultGeometry(height), f);
+      out.push({
+        name: `C ${height} m ${f} Hz`,
+        value: `${loss[i]!.toFixed(2)} dB，對精確解 ${c1.toFixed(2)}（≤ 1）、對 Maekawa ${c2.toFixed(2)}（≤ 2）`,
+        ok: Math.abs(c1) <= 1 && Math.abs(c2) <= 2,
+      });
+    });
+  }
+  const rising = table.every((row, h) =>
+    row.every((v, i) => (i === 0 || v > row[i - 1]!) && (h === 0 || v > table[h - 1]![i]!)),
+  );
+  out.push({ name: "C2 牆越高、頻率越高損失越大", value: rising ? "成立" : "不成立", ok: rising });
+  return out;
+}
+
+async function gateD(gpu: GpuSolver, engine: Engine, kind: 3 | 4): Promise<Check> {
+  const info = engine.loadGate(kind);
+  const initial = engine.energy();
+  gpu.load(engine, info);
+  await gpu.run(info.steps);
+  const state = await readState(gpu, info);
+  engine.view("p").set(state.p);
+  engine.view("vx").set(state.vx);
+  engine.view("vy").set(state.vy);
+  const ratio = engine.energy() / initial;
+  return {
+    name: `D ${info.steps} 步（${kind === 3 ? "剛性" : "吸收邊界"}）`,
+    value: `能量比 ${ratio.toFixed(6)}（≤ 1.01）`,
+    ok: Number.isFinite(ratio) && ratio <= 1.01,
+  };
+}
+
+export async function loadEngine(): Promise<Engine> {
+  const engine = await Engine.load(async () => (await fetch("/sbl.wasm")).arrayBuffer());
+  if (!engine) throw new Error("sbl.wasm 載入失敗");
+  return engine;
+}
+
+async function gates(): Promise<{ adapter: unknown; checks: Check[] }> {
+  const engine = await loadEngine();
+  const gpu = await createSolver();
+  const second = await createSolver();
+  if (!gpu || !second) throw new Error("拿不到 WebGPU 裝置");
+  const checks: Check[] = [];
+  try {
+    checks.push(...(await matchCpu(gpu, engine, "對照（牆 3 m）", engine.loadScreen(3, 1 / 40, true))));
+    checks.push(...(await matchCpu(gpu, engine, "對照（牆 5 m，1/70）", engine.loadScreen(5, DX, true))));
+    checks.push(await gateA(gpu, second, engine));
+    checks.push(...(await gateB(gpu, engine)));
+    checks.push(...(await gateC(gpu, engine)));
+    checks.push(await gateD(gpu, engine, 3), await gateD(gpu, engine, 4));
+    const { vendor, architecture, description } = gpu.adapterInfo;
+    return { adapter: { vendor, architecture, description }, checks };
+  } finally {
+    gpu.destroy();
+    second.destroy();
+  }
+}
+
+declare global {
+  interface Window {
+    sblCheck: { gates: typeof gates };
+  }
+}
+window.sblCheck = { gates };
