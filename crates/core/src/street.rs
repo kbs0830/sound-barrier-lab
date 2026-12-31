@@ -18,8 +18,10 @@ pub const KERB_X: f64 = -1.5;
 pub const THICKNESS: f64 = 0.2;
 /// 聲源子波的峰值頻率：涵蓋 125 到 2000 Hz 八度音程。
 pub const PEAK_HZ: f64 = 900.0;
-/// 錄多久（以聲音走的公尺數表示）。
-pub const PATH: f64 = 90.0;
+/// 錄多久（以聲音走的公尺數表示）。直立硬牆和外牆平行，聲音在中間來回很久，太短會高估一樓的衰減。
+pub const PATH: f64 = 270.0;
+/// 沒有設施時只有外牆一面反射，聲音很快就離開，不用錄那麼久。
+pub const PATH_OPEN: f64 = 90.0;
 
 const LEFT: f64 = -7.0;
 const TOP: f64 = 9.5;
@@ -177,7 +179,11 @@ impl Street {
 
     /// 建好模擬（還沒跑）。
     pub fn shot(&self, dx: f64) -> Result<Shot, Error> {
-        self.shot_with_path(dx, PATH)
+        let path = match self.shape {
+            Shape::None => PATH_OPEN,
+            _ => PATH,
+        };
+        self.shot_with_path(dx, path)
     }
 
     pub fn shot_with_path(&self, dx: f64, path: f64) -> Result<Shot, Error> {

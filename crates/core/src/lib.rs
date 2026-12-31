@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bands;
 pub mod fdtd;
 pub mod materials;
 pub mod scenario;

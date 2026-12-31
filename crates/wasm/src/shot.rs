@@ -10,6 +10,7 @@ use sbl_core::scenario::{
 };
 use sbl_core::shot::Shot;
 use sbl_core::street::{Road, Shape, Street};
+use sbl_core::traffic::{A_WEIGHT, emission};
 use sbl_core::{C, CFL, Error};
 use std::cell::RefCell;
 
@@ -160,6 +161,28 @@ pub extern "C" fn sbl_level(receiver: u32, freq: f64) -> f64 {
             f64::NAN
         }
     })
+}
+
+/// 接收點在一個八度音程（0 到 4：125 Hz 到 2 kHz）的聲壓級，相對於自由場 1 m（dB）。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_transfer(receiver: u32, band: u32) -> f64 {
+    with(f64::NAN, |l| {
+        if (receiver as usize) < l.shot.probes.len() && band < 5 {
+            l.shot.transfer(receiver as usize, band as usize)
+        } else {
+            f64::NAN
+        }
+    })
+}
+
+/// 每公尺車道的聲功率級，已加 A 加權（dB）。車速 20–130 km/h、大車比例 0–1，超出範圍回 NaN。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_emission(kmh: f64, heavy: f64, band: u32) -> f64 {
+    let band = band as usize;
+    match (emission(kmh, heavy), A_WEIGHT.get(band)) {
+        (Some(levels), Some(weight)) => levels[band] + weight,
+        _ => f64::NAN,
+    }
 }
 
 /// 門檻 D 用的離散能量。
