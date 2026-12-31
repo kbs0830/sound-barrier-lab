@@ -2,6 +2,9 @@
 // 門檻數字照 docs/PHYSICS.md，不可放寬。
 
 import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
+import { FADE_IN, PROCESSOR, TrafficSynth, type Voice } from "../audio/synth.ts";
+import workletUrl from "../audio/worklet.ts?worker&url";
+import { reduction, SCENARIOS, streetOf, voiceOf, type Results } from "../scenarios.ts";
 import { Engine, SHAPES, type ShotInfo } from "../shot.ts";
 import { attenuation, BASELINE, DX_GPU, runStreet, type Transfers } from "../street.ts";
 import { createSolver, type GpuSolver } from "./solver.ts";
@@ -223,9 +226,10 @@ async function media(): Promise<{ checks: Check[] }> {
   const checks: Check[] = [];
   const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2, "berm-arc": 4.5, trees: 5 };
   try {
-    for (const shape of SHAPES) {
-      const scene = { shape, height: heights[shape], absorptive: true, road: "porous", site: "ground" } as const;
-      const all = await matchCpu(gpu, engine, shape, engine.loadStreet(scene, 1 / 40));
+    const scenes = [...SHAPES.map((shape) => ({ shape, site: "ground" }) as const), { shape: "t-top", site: "elevated" } as const];
+    for (const { shape, site } of scenes) {
+      const scene = { shape, height: heights[shape], absorptive: true, road: "porous", site } as const;
+      const all = await matchCpu(gpu, engine, `${shape} ${site}`, engine.loadStreet(scene, 1 / 40));
       const worst = all.filter((c) => !c.ok);
       checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
     }
@@ -338,6 +342,67 @@ async function perf(): Promise<{ checks: Check[] }> {
   }
 }
 
+/** listen.json 的場景名稱，順序是改造前、改造後 */
+const SCENES: Record<string, readonly [string, string]> = {
+  boulevard: ["ground-none", "ground-none"],
+  viaduct: ["elevated-vertical-1", "elevated-t-top-3"],
+  freeway: ["ground-none", "ground-berm-arc-4.5"],
+  trees: ["ground-none", "ground-trees-5"],
+};
+
+/** 用真的 AudioWorklet 離線算一段，和主執行緒直接呼叫 TrafficSynth 的結果比。 */
+async function worklet(voice: Voice): Promise<Check[]> {
+  const seconds = 4;
+  const context = new OfflineAudioContext(2, 48_000 * seconds, 48_000);
+  await context.audioWorklet.addModule(workletUrl);
+  const node = new AudioWorkletNode(context, PROCESSOR, { numberOfInputs: 0, outputChannelCount: [2] });
+  node.connect(context.destination);
+  node.port.postMessage({ voice, first: true }, []);
+  // 訊息要先送到音訊執行緒，離線計算才開始
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const buffer = await context.startRendering();
+  const synth = new TrafficSynth(48_000);
+  synth.set(voice, FADE_IN);
+  const wanted = new Float32Array(48_000 * seconds);
+  synth.render(wanted);
+  const [left, right] = [buffer.getChannelData(0), buffer.getChannelData(1)];
+  const { max } = difference(left, wanted, peakOf(wanted));
+  return [
+    { name: "AudioWorklet 的輸出和離線測試用的合成器相同", value: `最大差 ${max.toExponential(1)}`, ok: max <= 1e-6 },
+    { name: "左右聲道相同", value: `尖峰 ${peakOf(left).toFixed(3)}`, ok: left.every((v, i) => v === right[i]) },
+  ];
+}
+
+/** 四個試聽情境：GPU 算的和 docs/data/listen.json（Rust，同格距）一致，AudioWorklet 真的會出聲。 */
+async function listen(): Promise<{ checks: Check[] }> {
+  const engine = await loadEngine();
+  const gpu = await createSolver();
+  if (!gpu) throw new Error("拿不到 WebGPU 裝置");
+  const { fine } = (await (await fetch("/docs/data/listen.json")).json()) as { fine: Record<string, Transfers> };
+  const checks: Check[] = [];
+  try {
+    for (const { id, setup } of SCENARIOS) {
+      const live: Results = {
+        a: (await runStreet(engine, gpu, streetOf(setup, "a"), immediately))!,
+        b: (await runStreet(engine, gpu, streetOf(setup, "b"), immediately))!,
+      };
+      const [a, b] = SCENES[id]!.map((name) => fine[name]!) as [Transfers, Transfers];
+      const saved = reduction(engine, setup, { a, b });
+      const now = reduction(engine, setup, live);
+      const worst = Math.max(...now.map(({ total }, floor) => Math.abs(total - saved[floor]!.total)));
+      checks.push({
+        name: `${id} 各樓層降幅`,
+        value: `${now.map(({ total }) => total.toFixed(1)).join("、")} dB(A)，和存檔最多差 ${worst.toFixed(3)}`,
+        ok: worst <= 0.05,
+      });
+      if (id === "viaduct") checks.push(...(await worklet(voiceOf(engine, setup, live, 0))));
+    }
+    return { checks };
+  } finally {
+    gpu.destroy();
+  }
+}
+
 export async function loadEngine(): Promise<Engine> {
   const engine = await Engine.load(async () => (await fetch("/sbl.wasm")).arrayBuffer());
   if (!engine) throw new Error("sbl.wasm 載入失敗");
@@ -370,4 +435,4 @@ declare global {
     sblCheck: Record<string, () => Promise<{ checks: Check[] }>>;
   }
 }
-window.sblCheck = { gates, media, street, perf };
+window.sblCheck = { gates, media, street, listen, perf };

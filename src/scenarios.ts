@@ -1,0 +1,181 @@
+// 改造前後兩個方案、四個情境、分享網址。不碰 DOM。
+import { SHAPES, type Engine, type Street } from "./shot.ts";
+import {
+  attenuation,
+  BANDS,
+  fits,
+  FLOOR_HEIGHTS,
+  HEIGHT_RANGE,
+  sumDb,
+  type Attenuation,
+  type Traffic,
+  type Transfers,
+} from "./street.ts";
+import type { Voice } from "./audio/synth.ts";
+
+export type Side = "a" | "b";
+/** 一個方案。道路位置兩個方案共用，放在 Setup。 */
+export type Plan = Omit<Street, "site"> & Traffic;
+
+export interface Setup {
+  site: Street["site"];
+  a: Plan;
+  b: Plan;
+  /** 從 0 起算 */
+  floor: number;
+  side: Side;
+}
+
+export const KMH = [30, 50, 70, 90] as const;
+
+const road = (kmh: number, heavy: number): Plan => ({
+  shape: "none",
+  height: 0,
+  absorptive: false,
+  road: "dense",
+  kmh,
+  heavy,
+});
+
+export interface Scenario {
+  id: string;
+  zh: string;
+  en: string;
+  noteZh: string;
+  noteEn: string;
+  setup: Setup;
+}
+
+/** 車道、設施、外牆的距離每個情境都相同；尺寸與車流是假設，列在 docs/PHYSICS.md 第 10 節。 */
+export const SCENARIOS: readonly Scenario[] = [
+  {
+    id: "boulevard",
+    zh: "主幹道 50→30",
+    en: "Main road 50→30",
+    noteZh: "市區主幹道，沒有隔音設施，只把時速從 50 降到 30 km。車流量不變。",
+    noteEn: "City road, no barrier. Only the speed drops from 50 to 30 km/h at the same flow.",
+    setup: { site: "ground", a: road(50, 0.1), b: road(30, 0.1), floor: 1, side: "a" },
+  },
+  {
+    id: "viaduct",
+    zh: "高架旁加 T 型牆",
+    en: "Viaduct, T-top wall",
+    noteZh: "橋面離地 7 m，原本只有 1 m 高的實心護欄，改成 3 m 高的 T 型隔音牆。五樓窗戶離地 13.5 m。",
+    noteEn: "Deck 7 m above ground. A 1 m solid parapet is replaced by a 3 m T-top wall. 5F window at 13.5 m.",
+    setup: {
+      site: "elevated",
+      a: { ...road(70, 0.1), shape: "vertical", height: 1 },
+      b: { ...road(70, 0.1), shape: "t-top", height: 3 },
+      floor: 4,
+      side: "a",
+    },
+  },
+  {
+    id: "freeway",
+    zh: "土堤＋半罩",
+    en: "Berm + curved barrier",
+    noteZh:
+      "國道旁 1.5 m 高的草地土堤，頂上再立弧形牆，總高 4.5 m。弧頂只伸向車道 1.5 m，沒有蓋住車道，不是全罩。",
+    noteEn: "A 1.5 m grass berm with a curved barrier on top, 4.5 m in total. The curve does not cover the lanes.",
+    setup: {
+      site: "ground",
+      a: road(90, 0.2),
+      b: { ...road(90, 0.2), shape: "berm-arc", height: 4.5 },
+      floor: 1,
+      side: "a",
+    },
+  },
+  {
+    id: "trees",
+    zh: "種一排樹",
+    en: "One row of trees",
+    noteZh: "一排樹，樹冠寬 3 m、離地 2 到 5 m，枝葉照 ISO 9613-2 的衰減算。結果幾乎是 0，不是程式壞掉。",
+    noteEn: "One row of trees, crown 3 m wide, 2 to 5 m above ground, ISO 9613-2 foliage. Almost no effect.",
+    setup: {
+      site: "ground",
+      a: road(50, 0.1),
+      b: { ...road(50, 0.1), shape: "trees", height: 5 },
+      floor: 1,
+      side: "a",
+    },
+  },
+];
+
+export const streetOf = (setup: Setup, side: Side): Street => {
+  const { shape, height, absorptive, road: surface } = setup[side];
+  return { shape, height, absorptive, road: surface, site: setup.site };
+};
+
+/** 哪個情境和目前的設定一樣（不看樓層與正在看哪一邊） */
+export const scenarioOf = (setup: Setup): Scenario | undefined => {
+  const key = (s: Setup) => encodeSetup({ ...s, floor: 0, side: "a" });
+  return SCENARIOS.find((scenario) => key(scenario.setup) === key(setup));
+};
+
+// ── 分享網址 ────────────────────────────────────
+
+const encodePlan = (p: Plan) =>
+  [p.shape, p.height, p.absorptive ? 1 : 0, p.road, p.kmh, Math.round(p.heavy * 100)].join("_");
+
+export function encodeSetup({ site, a, b, floor, side }: Setup): string {
+  return new URLSearchParams({ site, a: encodePlan(a), b: encodePlan(b), floor: String(floor + 1), side }).toString();
+}
+
+function decodePlan(text: string | null, site: Setup["site"]): Plan | null {
+  const [name, tall, absorptive, surface, speed, percent, ...rest] = (text ?? "").split("_");
+  const shape = SHAPES.find((s) => s === name);
+  const kmh = KMH.find((v) => String(v) === speed);
+  if (!shape || !kmh || rest.length > 0 || !fits(shape, site)) return null;
+  if ((surface !== "dense" && surface !== "porous") || (absorptive !== "0" && absorptive !== "1")) return null;
+  const [height, heavy] = [Number(tall || Number.NaN), Number(percent || Number.NaN)];
+  const [low, high] = HEIGHT_RANGE[shape];
+  // 和畫面上的滑桿同樣的刻度，網址不能放任意數字
+  if (!(height >= low && height <= high && Number.isInteger(height * 2))) return null;
+  if (!(heavy >= 0 && heavy <= 50 && Number.isInteger(heavy / 5))) return null;
+  return { shape, height, absorptive: absorptive === "1", road: surface, kmh, heavy: heavy / 100 };
+}
+
+/** 有任何一項不認得就整份不用，不猜。 */
+export function decodeSetup(query: string): Setup | null {
+  const params = new URLSearchParams(query);
+  const [site, side] = [params.get("site"), params.get("side")];
+  if ((site !== "ground" && site !== "elevated") || (side !== "a" && side !== "b")) return null;
+  const [a, b] = [decodePlan(params.get("a"), site), decodePlan(params.get("b"), site)];
+  const floor = Number(params.get("floor")) - 1;
+  if (!a || !b || !Number.isInteger(floor) || floor < 0 || floor >= FLOOR_HEIGHTS[site].length) return null;
+  return { site, a, b, floor, side };
+}
+
+// ── 從傳遞量到結果與聲音 ────────────────────────
+
+export type Results = Record<Side, Transfers>;
+
+/** 每層樓改造後比改造前少幾 dB */
+export const reduction = (engine: Pick<Engine, "emission">, setup: Setup, { a, b }: Results): Attenuation[] =>
+  attenuation(engine, a, b, setup.b, setup.a);
+
+/** 音量開到最大時，最大聲的那一層、那個方案的 A 加權方均根聲級（dBFS）。留給尖峰約 20 dB。 */
+export const LOUDEST = -24;
+
+/**
+ * 選中樓層、選中方案的聲音。所有樓層與兩個方案共用同一個基準，切換時聽到的差距就是算出來的差距。
+ * volume 是音量滑桿（dB，0 是最大）。
+ */
+export function voiceOf(
+  engine: Pick<Engine, "emission" | "propulsionShare">,
+  setup: Setup,
+  results: Results,
+  volume: number,
+): Voice {
+  const levels = (side: Side, floor: number) =>
+    BANDS.map((_, b) => engine.emission(setup[side].kmh, setup[side].heavy, b) + results[side][floor]![b]!);
+  const loudest = Math.max(
+    ...(["a", "b"] as const).flatMap((side) => results[side].map((_, floor) => sumDb(levels(side, floor)))),
+  );
+  const { kmh, heavy } = setup[setup.side];
+  return {
+    levels: levels(setup.side, setup.floor).map((level) => level - loudest + LOUDEST + volume),
+    propulsion: BANDS.map((_, b) => engine.propulsionShare(kmh, heavy, b)),
+    kmh,
+  };
+}
