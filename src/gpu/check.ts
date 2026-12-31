@@ -3,6 +3,7 @@
 
 import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
 import { Engine, SHAPES, type ShotInfo } from "../shot.ts";
+import { attenuation, BASELINE, DX_GPU, runStreet, type Transfers } from "../street.ts";
 import { createSolver, type GpuSolver } from "./solver.ts";
 
 /** 對照容許誤差：任何一格的差 ÷ 接收訊號峰值。理由見 docs/PHYSICS.md 第 5 節。 */
@@ -223,14 +224,117 @@ async function media(): Promise<{ checks: Check[] }> {
   const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2 };
   try {
     for (const shape of SHAPES) {
-      const street = { shape, height: heights[shape], absorptive: true, road: "porous" } as const;
-      const all = await matchCpu(gpu, engine, shape, engine.loadStreet(street, 1 / 40));
+      const scene = { shape, height: heights[shape], absorptive: true, road: "porous" } as const;
+      const all = await matchCpu(gpu, engine, shape, engine.loadStreet(scene, 1 / 40));
       const worst = all.filter((c) => !c.ok);
       checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
     }
     return { checks };
   } finally {
     gpu.destroy();
+  }
+}
+
+const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+
+const summary = (values: number[]): string => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const at = (q: number) => sorted[Math.floor(q * (sorted.length - 1))]!.toFixed(2);
+  return `中位 ${at(0.5)}、95% ${at(0.95)}、最大 ${at(1)} ms`;
+};
+
+const immediately = { animate: false, frame: async () => {}, progress: () => {}, cancelled: () => false };
+
+/** 牆高 0 → 3 → 5 m、車速 70 → 50 → 30 km/h，用 GPU 與驗證過的格距重跑一次單調性。 */
+async function street(): Promise<{ checks: Check[] }> {
+  const engine = await loadEngine();
+  const gpu = await createSolver();
+  if (!gpu) throw new Error("拿不到 WebGPU 裝置");
+  try {
+    const walls: Transfers[] = [];
+    let allocations = 0;
+    for (const height of [0, 3, 5]) {
+      const scene = height === 0 ? BASELINE : { ...BASELINE, shape: "vertical" as const, height };
+      walls.push((await runStreet(engine, gpu, scene, immediately))!);
+      if (height === 3) allocations = gpu.allocations;
+    }
+    const total = (wall: number, floor: number, kmh: number, heavy: number) =>
+      attenuation(engine, walls[0]!, walls[wall]!, { kmh, heavy })[floor]!.total;
+    const checks: Check[] = [
+      {
+        name: "換場景沿用緩衝區",
+        value: `前兩個場景 ${allocations} 個，之後再配置 ${gpu.allocations - allocations} 個`,
+        ok: gpu.allocations === allocations,
+      },
+    ];
+    for (const floor of [0, 1, 2]) {
+      const byHeight = [0, 1, 2].map((wall) => total(wall, floor, 50, 0.1));
+      checks.push({
+        name: `${floor + 1} 樓 牆 0→3→5 m`,
+        value: `${byHeight.map((v) => v.toFixed(1)).join("、")} dB(A)`,
+        ok: byHeight[1]! > byHeight[0]! && byHeight[2]! > byHeight[1]!,
+      });
+      for (const heavy of [0, 0.1, 0.3, 1]) {
+        const bySpeed = [70, 50, 30].map((kmh) => total(1, floor, kmh, heavy));
+        checks.push({
+          name: `${floor + 1} 樓 牆 3 m 車速 70→50→30、大車 ${heavy * 100}%`,
+          value: `${bySpeed.map((v) => v.toFixed(1)).join("、")} dB(A)`,
+          ok: bySpeed[1]! > bySpeed[0]! && bySpeed[2]! > bySpeed[1]!,
+        });
+      }
+    }
+    return { checks };
+  } finally {
+    gpu.destroy();
+  }
+}
+
+/** 每幀時間。只量，不設門檻：數字跟機器、瀏覽器是不是無頭都有關。 */
+async function perf(): Promise<{ checks: Check[] }> {
+  const engine = await loadEngine();
+  const gpu = await createSolver();
+  if (!gpu) throw new Error("拿不到 WebGPU 裝置");
+  const canvas = document.createElement("canvas");
+  document.body.append(canvas);
+  await gpu.attach(canvas);
+  const checks: Check[] = [];
+  try {
+    for (const dx of [1 / 29, DX_GPU]) {
+      const info = engine.loadStreet({ ...BASELINE, shape: "vertical", height: 3 }, dx);
+      canvas.width = info.nx;
+      canvas.height = info.ny;
+      for (const steps of [16, 96]) {
+        gpu.load(engine, info);
+        const work: number[] = [];
+        const interval: number[] = [];
+        let last = await nextFrame();
+        // 前 10 幀是暖機，不算
+        for (let i = 0; i < 130 && gpu.done + steps <= info.steps; i++) {
+          const start = performance.now();
+          gpu.submit(steps, true);
+          await gpu.device.queue.onSubmittedWorkDone();
+          const end = performance.now();
+          const now = await nextFrame();
+          if (i >= 10) {
+            work.push(end - start);
+            interval.push(now - last);
+          }
+          last = now;
+        }
+        const name = `${info.nx}×${info.ny}，每幀 ${steps} 步（${work.length} 幀）`;
+        checks.push({ name: `${name} 送出到做完`, value: summary(work), ok: true });
+        checks.push({ name: `${name} 幀距`, value: summary(interval), ok: true });
+      }
+    }
+    for (const [name, solver] of [["WebGPU 1/70 m", gpu], ["WASM 1/40 m", null]] as const) {
+      const start = performance.now();
+      await runStreet(engine, solver, { ...BASELINE, shape: "vertical", height: 3 }, immediately);
+      checks.push({ name: `整個場景 ${name}`, value: `${((performance.now() - start) / 1000).toFixed(2)} s`, ok: true });
+    }
+    return { checks };
+  } finally {
+    gpu.destroy();
+    canvas.remove();
   }
 }
 
@@ -263,7 +367,7 @@ async function gates(): Promise<{ adapter: unknown; checks: Check[] }> {
 
 declare global {
   interface Window {
-    sblCheck: { gates: typeof gates; media: typeof media };
+    sblCheck: Record<string, () => Promise<{ checks: Check[] }>>;
   }
 }
-window.sblCheck = { gates, media };
+window.sblCheck = { gates, media, street, perf };

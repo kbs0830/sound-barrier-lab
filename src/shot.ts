@@ -31,6 +31,8 @@ const NAMES = [
   "sbl_advance",
   "sbl_level",
   "sbl_energy",
+  "sbl_transfer",
+  "sbl_emission",
 ] as const;
 
 export class Engine {
@@ -106,6 +108,16 @@ export class Engine {
 
   level(receiver: number, freq: number): number {
     return this.fn.sbl_level(receiver, freq);
+  }
+
+  /** 八度音程聲壓級，相對於自由場 1 m；band 0 到 4 是 125 Hz 到 2 kHz */
+  transfer(receiver: number, band: number): number {
+    return this.fn.sbl_transfer(receiver, band);
+  }
+
+  /** 每公尺車道的 A 加權聲功率級 */
+  emission(kmh: number, heavy: number, band: number): number {
+    return this.fn.sbl_emission(kmh, heavy, band);
   }
 
   energy(): number {

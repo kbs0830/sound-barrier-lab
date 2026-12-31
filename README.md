@@ -17,8 +17,9 @@
 
 ## 目前狀態
 
-只做完 Phase 0（[issue 1](https://github.com/kbs0830/sound-barrier-lab/issues/1)）：CPU 版 2D FDTD 的物理驗證、WASM 低解析度版、一頁最小的插入損失頁面。
-上面「What It Does」列的 WebGPU 求解器、試聽、街道編輯器都還沒做。驗證數字與限制見 [docs/PHYSICS.md](docs/PHYSICS.md)。
+- 做完：CPU 版 2D FDTD 的物理驗證（[issue 1](https://github.com/kbs0830/sound-barrier-lab/issues/1)）；WebGPU 求解器、隔音設施與路面介質、車流頻譜、各樓層頻帶衰減（[issue 2](https://github.com/kbs0830/sound-barrier-lab/issues/2)）。沒有 WebGPU 時退回 WASM 低解析度版。
+- 還沒做：上面「What It Does」列的試聽與街道編輯器。
+- 驗證數字、係數出處、哪些是假設、量到的幀率：[docs/PHYSICS.md](docs/PHYSICS.md)。
 
 ## 怎麼跑
 
@@ -29,6 +30,7 @@ pnpm install
 pnpm dev          # 本機開發伺服器
 pnpm test         # 前端測試
 pnpm typecheck && pnpm lint && pnpm build
+pnpm check:gpu    # 用本機 Chrome 跑 WebGPU 對照、門檻、效能（需要顯示卡）
 ```
 
 改 Rust 時（Rust stable，含 `wasm32-unknown-unknown` 目標）：
@@ -36,6 +38,7 @@ pnpm typecheck && pnpm lint && pnpm build
 ```sh
 cargo test --workspace
 cargo run --release -p sbl-bench   # 重跑門檻與附表，寫出 docs/data/phase0.json
+cargo run --release -p sbl-bench --bin street   # 街道剖面的附表，約 10 分鐘
 pnpm build:wasm                    # 重編 public/sbl.wasm
 ```
 

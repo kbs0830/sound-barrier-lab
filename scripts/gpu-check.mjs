@@ -1,6 +1,6 @@
 // `pnpm check:gpu`：用本機的 Chrome（無頭）跑 WebGPU 對照與門檻，把結果印出來；有一項沒過就回傳錯誤碼。
 // 不加相依套件：開發伺服器用 vite，和瀏覽器說話用 Node 內建的 WebSocket（Chrome DevTools Protocol）。
-// Chrome 不在常見位置時用環境變數 CHROME_PATH 指定。--shot=<檔案> 另外存一張首頁截圖。
+// Chrome 不在常見位置時用環境變數 CHROME_PATH 指定。--shot=<檔案> 另外存一張首頁截圖（--width 指定寬度，--no-gpu 假裝沒有 WebGPU）。
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,13 +95,14 @@ try {
   const open = async (url, ready) => {
     await page("Page.navigate", { url });
     for (let i = 0; !(await evaluate(ready).catch(() => false)); i++) {
-      if (i > 600) throw new Error(`${url} 沒有準備好`);
+      if (i > 1200) throw new Error(`${url} 沒有準備好`);
       await sleep(100);
     }
   };
 
   await open(`${base}check.html`, "Boolean(window.sblCheck)");
-  for (const suite of (option("suite") ?? (await evaluate("Object.keys(window.sblCheck).join()"))).split(",")) {
+  const suites = option("suite") ?? (await evaluate("Object.keys(window.sblCheck).join()"));
+  for (const suite of suites.split(",").filter(Boolean)) {
     const started = performance.now();
     const { checks, ...rest } = await evaluate(`window.sblCheck[${JSON.stringify(suite)}]()`);
     console.log(`\n[${suite}] ${((performance.now() - started) / 1000).toFixed(1)} s ${JSON.stringify(rest)}`);
@@ -113,6 +114,10 @@ try {
 
   const shot = option("shot");
   if (shot) {
+    if (process.argv.includes("--no-gpu")) {
+      await page("Page.enable");
+      await page("Page.addScriptToEvaluateOnNewDocument", { source: "delete Navigator.prototype.gpu" });
+    }
     const width = Number(option("width") ?? 1100);
     await page("Emulation.setDeviceMetricsOverride", { width, height: 1400, deviceScaleFactor: 1, mobile: false });
     await open(base, "document.documentElement.dataset.ready === '1'");

@@ -9,6 +9,9 @@ const WORKGROUP = 16;
 /** 一次送出的步數。太長會讓桌面畫面卡住，也可能被驅動程式當成當機。 */
 const BATCH = 128;
 
+/** 畫面的放大倍率：聲壓 × GAIN 等於 1 時顏色到頂。看截圖挑的，讓繞射波看得見，不影響計算。 */
+const GAIN = 30;
+
 const BYTES = 4;
 const STATE = ["p", "v", "memory", "psiV", "psiP", "cells"] as const;
 type BufferName = (typeof STATE)[number] | "table" | "wave" | "probes" | "traces" | "done" | "staging";
@@ -138,7 +141,7 @@ export class GpuSolver {
     this.device.queue.writeBuffer(this.buffer("cells"), 0, engine.view("cells"));
     this.info = info;
     this.done = 0;
-    this.setGain(1);
+    this.writeParams();
 
     if (changed || !this.fieldGroup) {
       const group = (layout: GPUBindGroupLayout, list: GPUBuffer[]) =>
@@ -153,12 +156,11 @@ export class GpuSolver {
     }
   }
 
-  /** 畫面的放大倍率（聲壓 × gain 等於 1 時顏色到頂）。 */
-  setGain(gain: number): void {
+  private writeParams(): void {
     const { info } = this;
     if (!info) return;
     new Uint32Array(this.paramData, 0, 4).set([info.nx, info.ny, info.receivers, info.steps]);
-    new Float32Array(this.paramData, 16, 4).set([info.cv, info.cp, gain, 0]);
+    new Float32Array(this.paramData, 16, 4).set([info.cv, info.cp, GAIN, 0]);
     this.device.queue.writeBuffer(this.params, 0, new Uint8Array(this.paramData));
   }
 
