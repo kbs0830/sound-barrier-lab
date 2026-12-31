@@ -1,5 +1,6 @@
 // 在 WebGPU 上跑 FDTD。場景、係數、結果計算都在 Rust（Engine）；這裡只管緩衝區、派工與畫面。
 
+import { PALETTES, type Colors } from "../palette.ts";
 import type { Engine, ShotInfo } from "../shot.ts";
 import fdtdCode from "./fdtd.wgsl?raw";
 import ioCode from "./io.wgsl?raw";
@@ -46,7 +47,9 @@ export class GpuSolver {
   private readonly io: GPUComputePipeline;
   private readonly fieldLayout: GPUBindGroupLayout;
   private readonly params: GPUBuffer;
-  private readonly paramData = new ArrayBuffer(32);
+  /** 前 32 位元組是計算用的參數，後面是四個配色（只有畫面著色器讀） */
+  private readonly paramData = new ArrayBuffer(96);
+  private colors: Colors = PALETTES.default;
   private readonly buffers = new Map<BufferName, GPUBuffer>();
   private fieldGroup: GPUBindGroup | null = null;
   private ioGroup: GPUBindGroup | null = null;
@@ -66,7 +69,7 @@ export class GpuSolver {
     this.velocity = velocity;
     this.pressure = pressure;
     this.io = io;
-    this.params = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.params = device.createBuffer({ size: this.paramData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     void device.lost.then(() => {
       this.lost = true;
     });
@@ -161,7 +164,15 @@ export class GpuSolver {
     if (!info) return;
     new Uint32Array(this.paramData, 0, 4).set([info.nx, info.ny, info.receivers, info.steps]);
     new Float32Array(this.paramData, 16, 4).set([info.cv, info.cp, GAIN, 0]);
+    const { zero, positive, negative, solid } = this.colors;
+    new Float32Array(this.paramData, 32, 16).set([zero, positive, negative, solid].flatMap((c) => [...c, 1]));
     this.device.queue.writeBuffer(this.params, 0, new Uint8Array(this.paramData));
+  }
+
+  /** 換配色；要看到結果再呼叫 submit(0, true) 重畫。 */
+  setColors(colors: Colors): void {
+    this.colors = colors;
+    this.writeParams();
   }
 
   /** 送出 n 步，不等它跑完。draw：最後順便畫一次。 */

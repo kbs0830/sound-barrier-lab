@@ -1,5 +1,7 @@
 // 決定用哪一條計算路線。純函式：環境能力由呼叫端傳進來。
 
+import { MESSAGES } from "./i18n.ts";
+
 export type Route = "webgpu" | "wasm" | "analytic";
 
 export interface Capabilities {
@@ -15,12 +17,7 @@ export interface Choice {
 }
 
 export function chooseBackend({ hasWebGpu, hasWasm, hasWebGpuSolver }: Capabilities): Choice {
-  if (hasWebGpu && hasWebGpuSolver) {
-    return { route: "webgpu", note: "用 WebGPU 模擬。" };
-  }
-  const waiting = hasWebGpu ? "瀏覽器有 WebGPU，但拿不到可用的顯示卡。" : "";
-  if (hasWasm) {
-    return { route: "wasm", note: `${waiting}用 WASM 做低解析度模擬。` };
-  }
-  return { route: "analytic", note: `${waiting}這個瀏覽器無法使用 WASM，只顯示 Maekawa 公式估算。` };
+  const route: Route = hasWebGpu && hasWebGpuSolver ? "webgpu" : hasWasm ? "wasm" : "analytic";
+  // 頁面依目前語言自己組說明，這裡給的是中文版
+  return { route, note: MESSAGES["zh-TW"].routeNote(route, hasWebGpu && route !== "webgpu") };
 }

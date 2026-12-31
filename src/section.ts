@@ -1,5 +1,6 @@
 // 剖面圖上的牆：外框、可以拖的圓點、數字欄位。拖的時候只改外框，放開才把新的方案交出去。
 
+import { getLang, t } from "./i18n.ts";
 import type { Plan, Setup, Side } from "./scenarios.ts";
 import { FACADE_X, FLOOR_HEIGHTS, RECEIVER_X, ROAD_Y, SECTION, SOURCE_X } from "./street.ts";
 import {
@@ -28,6 +29,7 @@ const ARROWS: Record<string, readonly [number, number]> = {
   ArrowDown: [0, -1],
 };
 const metres = (value: number) => `${value.toFixed(1)} m`;
+const why = (limit: Limit) => LIMITS[limit][getLang() === "en" ? 1 : 0];
 
 function make(tag: string, name: string, attributes: Record<string, string | number>): Element {
   const element = document.createElementNS(SVG, tag);
@@ -94,6 +96,12 @@ export class SectionEditor {
     return isFixed(plan.shape) ? [{ at: FIXED_AT, height: plan.height }] : wallsOf(plan);
   }
 
+  /** 換了介面語言：欄位重建、舊的說明清掉。之後要再呼叫 show。 */
+  relabel(): void {
+    this.say("");
+    this.parts.rows.replaceChildren();
+  }
+
   // ── 畫 ──
 
   private draw(): void {
@@ -113,15 +121,14 @@ export class SectionEditor {
       handle.style.left = `${((x - SECTION.left) / SECTION.width) * 100}%`;
       handle.style.top = `${(1 - (ROAD_Y[this.site] + top - SECTION.bottom) / height) * 100}%`;
       handle.classList.toggle("active", this.draft?.index === i);
-      const where = isFixed(plan.shape) ? "" : `離聲源 ${metres(at)}、`;
       handle.setAttribute(
         "aria-label",
-        `${isFixed(plan.shape) ? "設施頂端" : `牆 ${i + 1} 頂端`}，${where}高 ${metres(top)}。方向鍵調整 / Wall top, use arrow keys`,
+        isFixed(plan.shape) ? t().facilityHandle(metres(top)) : t().wallHandle(i + 1, metres(at), metres(top)),
       );
     });
     this.drawRows(plan);
     const { add } = this.parts;
-    add.textContent = isFixed(plan.shape) ? "改用直立牆來畫 Use a plain wall" : "新增一段牆 Add wall";
+    add.textContent = isFixed(plan.shape) ? t().plainWallButton : t().addWall;
     add.setAttribute("aria-disabled", String(items.length >= MAX_WALLS));
   }
 
@@ -154,9 +161,7 @@ export class SectionEditor {
     const { rows } = this.parts;
     const walls = wallsOf(plan);
     if (walls.length === 0) {
-      const text = isFixed(plan.shape)
-        ? "這種設施的位置固定，高度請拖圓點或用「自己改方案」的滑桿。要左右移動，請改用直立牆。 / Fixed position; only the height can change."
-        : "目前沒有牆。 / No walls yet.";
+      const text = isFixed(plan.shape) ? t().fixedOnly : t().noWalls;
       if (rows.textContent !== text) rows.textContent = text;
       return;
     }
@@ -173,23 +178,23 @@ export class SectionEditor {
 
   private makeRow(index: number): HTMLElement {
     const row = document.createElement("fieldset");
-    const field = (name: keyof Wall, text: string, english: string) => {
+    const field = (name: keyof Wall, text: string) => {
       const label = document.createElement("label");
       const input = Object.assign(document.createElement("input"), { type: "number", name, step: "0.1" });
       input.inputMode = "decimal";
       input.dataset["index"] = String(index);
-      label.append(text, Object.assign(document.createElement("span"), { lang: "en", textContent: english }), input);
+      label.append(text, input);
       return label;
     };
     row.append(
-      Object.assign(document.createElement("legend"), { textContent: `牆 ${index + 1} Wall ${index + 1}` }),
-      field("at", "離聲源 m ", "Distance"),
-      field("height", "高度 m ", "Height"),
+      Object.assign(document.createElement("legend"), { textContent: t().wallName(index + 1) }),
+      field("at", t().distanceField),
+      field("height", t().heightField),
       Object.assign(document.createElement("button"), {
         type: "button",
         value: String(index),
-        textContent: "刪除 Delete",
-        ariaLabel: `刪除牆 ${index + 1} Delete wall ${index + 1}`,
+        textContent: t().remove,
+        ariaLabel: t().removeWall(index + 1),
       }),
     );
     return row;
@@ -204,14 +209,14 @@ export class SectionEditor {
     if (isFixed(plan.shape)) {
       const { height, reason } = fixedHeight(plan.shape, wanted.height);
       this.draft = { plan: { ...plan, height }, index: 0 };
-      this.report(`設施高 ${metres(height)}`, reason);
+      this.report(t().facilityHeight(metres(height)), reason);
     } else {
       const walls = wallsOf(plan);
       const placed = placeWall(wanted, walls.toSpliced(index, 1), this.site);
       if (!placed) return false;
       const { wall, reason } = placed;
       this.draft = { plan: { ...plan, shape: "walls", walls: walls.with(index, wall) }, index };
-      this.report(`牆離聲源 ${metres(wall.at)}、高 ${metres(wall.height)}`, reason);
+      this.report(t().wallPosition(metres(wall.at), metres(wall.height)), reason);
     }
     this.draw();
     return true;
@@ -240,7 +245,7 @@ export class SectionEditor {
     this.dragging = false;
     this.draft = null;
     this.draw();
-    this.say("已取消，牆沒有動。 / Cancelled.");
+    this.say(t().cancelled);
   }
 
   private replace(walls: readonly Wall[], message: string): void {
@@ -253,25 +258,22 @@ export class SectionEditor {
   private add(): void {
     if (!this.plan) return;
     if (isFixed(this.plan.shape)) {
-      this.replace([{ at: FIXED_AT, height: this.plan.height }], "已改成直立牆，可以左右移動。 / Replaced with a plain wall.");
+      this.replace([{ at: FIXED_AT, height: this.plan.height }], t().replacedPlain);
       return;
     }
     const walls = wallsOf(this.plan);
     const wall = spareWall(walls, this.site);
-    if (!wall) this.say(walls.length >= MAX_WALLS ? "最多 3 段牆。 / Three walls at most." : "沒有空位了。 / No room left.");
+    if (!wall) this.say(walls.length >= MAX_WALLS ? t().maxWalls : t().noRoom);
     else this.insert(walls, wall);
   }
 
   private insert(walls: readonly Wall[], wall: Wall): void {
-    this.replace(
-      [...walls, wall],
-      `加了一段牆：離聲源 ${metres(wall.at)}、高 ${metres(wall.height)}。 / Wall added.`,
-    );
+    this.replace([...walls, wall], t().added(metres(wall.at), metres(wall.height)));
   }
 
   private remove(index: number): void {
     if (!this.plan) return;
-    this.replace(wallsOf(this.plan).toSpliced(index, 1), `刪掉牆 ${index + 1}，按復原可以救回來。 / Wall deleted.`);
+    this.replace(wallsOf(this.plan).toSpliced(index, 1), t().deleted(index + 1));
     // 按下的按鈕已經不在了，焦點移到還在的地方
     this.parts.add.focus();
   }
@@ -281,7 +283,7 @@ export class SectionEditor {
     if (!this.plan || isFixed(this.plan.shape) || this.handles.includes(event.target as HTMLButtonElement)) return;
     const walls = wallsOf(this.plan);
     if (walls.length >= MAX_WALLS) {
-      this.say("最多 3 段牆，先刪掉一段再加。 / Three walls at most.");
+      this.say(t().maxWallsDelete);
       return;
     }
     const box = this.parts.section.getBoundingClientRect();
@@ -290,7 +292,7 @@ export class SectionEditor {
     const y = SECTION.bottom + (box.bottom - event.clientY) * scale - ROAD_Y[this.site];
     const placed = placeWall({ at: x - SOURCE_X + WALL_THICKNESS / 2, height: y }, walls, this.site);
     if (placed && !placed.reason) this.insert(walls, placed.wall);
-    else this.report("這裡不能放牆", placed?.reason ?? "spacing");
+    else this.report(t().notHere, placed?.reason ?? "spacing");
   }
 
   private type(input: HTMLInputElement): void {
@@ -358,7 +360,7 @@ export class SectionEditor {
   // ── 說明 ──
 
   private report(text: string, reason: Limit | null): void {
-    this.say(reason ? `${text}。${LIMITS[reason][0]}。 / ${LIMITS[reason][1]}.` : `${text}。`);
+    this.say(t().report(text, reason && why(reason)));
     this.parts.readout.classList.toggle("blocked", reason !== null);
   }
 

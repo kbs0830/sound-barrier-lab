@@ -1,0 +1,11 @@
+# 只能走 HTTP 標頭的安全規則。只有認得這個檔案的靜態主機（例如 Cloudflare Pages、Netlify）會套用；
+# GitHub Pages 與單純開檔案都不會，部署後要用 `curl -sI` 看到標頭才算生效。
+# 主要的 CSP 寫在 index.html 的 <meta>，不靠主機，Trusted Types 也是在那裡直接強制。
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  Content-Security-Policy-Report-Only: require-trusted-types-for 'script'; trusted-types 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

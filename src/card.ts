@@ -1,4 +1,5 @@
 // 結果圖卡：畫在畫布上，存成 PNG。固定用淺色底，印出來或貼到別處都看得清楚。
+import { t } from "./i18n.ts";
 
 export interface CardBar {
   label: string;
@@ -39,9 +40,9 @@ export function drawCard(canvas: HTMLCanvasElement, { title, before, after, draw
   g.fillStyle = "#1a1a1a";
   g.textBaseline = "alphabetic";
   line(g, title, 96, 46, 700);
-  line(g, `A 改造前 Before：${before}`, 146, 26);
-  line(g, `B 改造後 After：${after}`, 184, 26);
-  line(g, "B 比 A 少幾 dB(A) / Reduction from A to B", 244, 24, 600);
+  line(g, t().cardBefore(before), 146, 26);
+  line(g, t().cardAfter(after), 184, 26);
+  line(g, t().cardHeading, 244, 24, 600);
 
   const top = 264;
   const row = Math.min(76, 270 / bars.length);
@@ -60,14 +61,14 @@ export function drawCard(canvas: HTMLCanvasElement, { title, before, after, draw
     g.fillRect(start, middle - row * 0.3, length, row * 0.6);
     g.fillStyle = "#1a1a1a";
     g.font = `700 26px ${FONT}`;
-    const text = Number(oneDecimal(value)) < 0 ? `變大 +${oneDecimal(-value)} dB` : `${oneDecimal(value)} dB`;
+    const text = Number(oneDecimal(value)) < 0 ? t().cardLouder(oneDecimal(-value)) : `${oneDecimal(value)} dB`;
     g.fillText(text, start + length + 14, middle);
   });
   g.textBaseline = "alphabetic";
   g.fillStyle = "#4a4a4a";
-  if (drawn) line(g, "自己畫的牆約有 ±1 dB 誤差，差距更小就分不出高低。 / Drawn walls: about ±1 dB error.", 554, 20);
-  line(g, "二維模型算出來的相對衰減，尺寸與車流是假設，不是噪音計量測。", 580, 20);
-  line(g, "2D model, relative attenuation, assumed dimensions. Not a measurement. · Sound Barrier Lab", 608, 20);
+  if (drawn) line(g, t().cardDrawn, 554, 20);
+  line(g, t().cardModel, 580, 20);
+  line(g, t().cardSource, 608, 20);
 }
 
 export async function downloadCard(canvas: HTMLCanvasElement, name: string): Promise<void> {

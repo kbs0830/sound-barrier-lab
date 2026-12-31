@@ -1,8 +1,9 @@
 import { FREQS } from "./analytic.ts";
-import { chooseBackend } from "./backend.ts";
+import { chooseBackend, type Route } from "./backend.ts";
 import { compute, simulateWith, type Result, type Simulate } from "./engine.ts";
 import { createSolver, type GpuSolver } from "./gpu/solver.ts";
 import { CARD, downloadCard, drawCard, oneDecimal } from "./card.ts";
+import { getLang, langOf, setLang, t, withLang, type TextKey } from "./i18n.ts";
 import { Listener } from "./listen.ts";
 import {
   decodeSetup,
@@ -17,8 +18,8 @@ import {
   type Results,
   type Scenario,
   type Setup,
-  type Side,
 } from "./scenarios.ts";
+import { isPalette, PALETTES, type Palette } from "./palette.ts";
 import { SectionEditor } from "./section.ts";
 import { Engine, SHAPES, type Shape, type Street } from "./shot.ts";
 import {
@@ -35,8 +36,25 @@ import {
   type Transfers,
 } from "./street.ts";
 import { wallsFit, withWalls } from "./walls.ts";
+import { registerWebMcp } from "./webmcp.ts";
 
 const find = <T extends Element>(selector: string) => document.querySelector<T>(selector);
+
+setLang(langOf(location.search));
+
+function setText(selector: string, text: string): void {
+  const element = find(selector);
+  if (element && element.textContent !== text) element.textContent = text;
+}
+
+/** 換語言時要重寫的狀態文字 */
+const live = new Map<string, () => string>();
+function say(selector: string, text: () => string): void {
+  live.set(selector, text);
+  setText(selector, text());
+}
+
+const routeNote = (route: Route) => t().routeNote(route, hasWebGpu && route !== "webgpu");
 
 const engineReady =
   typeof WebAssembly === "object"
@@ -60,8 +78,7 @@ let queue: Promise<unknown> = Promise.resolve();
 function enqueue(job: () => Promise<void>): void {
   queue = queue.then(job).catch((error: unknown) => {
     console.error(error);
-    const status = find<HTMLElement>("#street-status");
-    if (status) status.textContent = "計算失敗，請重新整理頁面。 / Simulation failed, please reload.";
+    say("#street-status", () => t().simulationFailed);
   });
 }
 
@@ -70,6 +87,8 @@ function dropSolver(): void {
   solver = null;
   const canvas = find<HTMLCanvasElement>("#wave");
   if (canvas) canvas.hidden = true;
+  find<HTMLElement>("#wave-options")!.hidden = true;
+  find("#section")!.removeAttribute("data-palette");
 }
 
 function cell(tag: "th" | "td", text: string): HTMLTableCellElement {
@@ -97,14 +116,12 @@ let screenTicket = 0;
 const screenDb = (value: number | null) => (value === null ? "—" : `${value.toFixed(1)} dB`);
 
 function showScreen({ choice, rows }: Result, height: number): void {
-  const status = find<HTMLElement>("#status");
-  if (status) status.textContent = `目前路線：${choice.route}。${choice.note}`;
+  say("#status", () => t().checkRoute(choice.route, routeNote(choice.route)));
   fill(
     find("#rows"),
     rows.map((row) => [`${row.freq} Hz`, screenDb(row.simulated), screenDb(row.maekawa)]),
   );
-  const caption = find("#caption");
-  if (caption) caption.textContent = `牆高 ${height} m 的插入損失`;
+  say("#caption", () => t().checkResultCaption(height));
 }
 
 /** 用 GPU 以驗證過的格距算一列；失敗回 null。 */
@@ -131,8 +148,7 @@ function updateScreen(): void {
   if (!screenForm) return;
   const height = Number(new FormData(screenForm).get("height"));
   const ticket = ++screenTicket;
-  const status = find<HTMLElement>("#status");
-  if (status) status.textContent = "計算中……";
+  say("#status", () => t().checkRunning);
   enqueue(async () => {
     const engine = await engineReady;
     await solverReady;
@@ -167,41 +183,23 @@ let pictured = "";
 
 const keyOf = (street: Street) => `${solver ? "gpu" : "cpu"} ${JSON.stringify(street)}`;
 
-function setText(selector: string, text: string): void {
-  const element = find(selector);
-  if (element && element.textContent !== text) element.textContent = text;
-}
-
-const SHAPE_NAMES: Record<Shape, string> = {
-  none: "沒有設施",
-  vertical: "直立牆",
-  "t-top": "T 型牆",
-  "y-top": "Y 型牆",
-  arc: "弧形牆",
-  berm: "土堤",
-  hedge: "綠籬",
-  "berm-arc": "土堤＋弧形牆",
-  trees: "一排樹",
-  walls: "自己畫的牆",
-};
-
 const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan) =>
   [
     walls
-      ? `${SHAPE_NAMES[shape]}（${walls.map((wall) => `離聲源 ${wall.at} m 高 ${wall.height} m`).join("；")}）`
+      ? t().describeWalls(
+          t().shapes[shape],
+          walls.map((wall) => t().describeWall(wall.at, wall.height)),
+        )
       : shape === "none"
-        ? SHAPE_NAMES[shape]
-        : `${SHAPE_NAMES[shape]} ${height} m`,
-    ...(absorptive ? ["牆面吸音"] : []),
-    ...(road === "porous" ? ["多孔隙鋪面"] : []),
+        ? t().shapes[shape]
+        : `${t().shapes[shape]} ${height} m`,
+    ...(absorptive ? [t().absorptive] : []),
+    ...(road === "porous" ? [t().porousRoad] : []),
     `${kmh} km/h`,
-    `大車 ${Math.round(heavy * 100)}%`,
-  ].join("、");
+    t().heavyShare(Math.round(heavy * 100)),
+  ].join(t().listSeparator);
 
 const hasDrawnWalls = ({ a, b }: Setup) => Boolean(a.walls ?? b.walls);
-
-const FLOOR_NAMES = ["一樓", "二樓", "三樓", "四樓", "五樓"];
-const SIDE_NAMES: Record<Side, string> = { a: "A 改造前", b: "B 改造後" };
 
 /** 沒有設施時高度與吸音沒有意義，統一成同一個值，網址與快取才不會多出重複的狀態。 */
 const tidy = (plan: Plan): Plan => (plan.shape === "none" ? { ...plan, height: 0, absorptive: false } : plan);
@@ -275,7 +273,7 @@ function writeForm(): void {
 
 const less = (value: number) => {
   const text = oneDecimal(Math.abs(value));
-  return Number(oneDecimal(value)) < 0 ? `大 ${text} dB(A)` : `少 ${text} dB(A)`;
+  return Number(oneDecimal(value)) < 0 ? t().more(text) : t().less(text);
 };
 
 /** 一列一層樓，最高的在上面。列在換道路位置時才重建，不然鍵盤焦點會跑掉。 */
@@ -289,12 +287,13 @@ function showFloors(rows: Attenuation[] | null): void {
           const label = document.createElement("label");
           label.className = "floor";
           const input = Object.assign(document.createElement("input"), { type: "radio", name: "floor", value: floor });
-          const name = Object.assign(document.createElement("span"), {
-            textContent: `${FLOOR_NAMES[floor]} ${height} m`,
-          });
+          const name = Object.assign(document.createElement("span"), { className: "name" });
+          name.dataset["floor"] = `${floor}`;
+          name.dataset["height"] = `${height}`;
           const track = Object.assign(document.createElement("span"), { className: "track" });
           track.append(Object.assign(document.createElement("span"), { className: "bar" }));
-          label.append(input, name, track, document.createElement("output"));
+          // 不用 <output>：它是即時區域，每次重算五層都會被念一遍
+          label.append(input, name, track, Object.assign(document.createElement("span"), { className: "value" }));
           return label;
         })
         .toReversed(),
@@ -306,16 +305,18 @@ function showFloors(rows: Attenuation[] | null): void {
     const input = label.querySelector("input")!;
     const total = rows?.[Number(input.value)]?.total;
     input.checked = Number(input.value) === setup.floor;
+    const name = label.querySelector<HTMLElement>(".name")!;
+    name.textContent = `${t().floors[Number(name.dataset["floor"])]} ${name.dataset["height"]} m`;
     const bar = label.querySelector<HTMLElement>(".bar")!;
     bar.style.width = `${total === undefined ? 0 : (Math.abs(total) / scale) * 100}%`;
     bar.classList.toggle("louder", (total ?? 0) < 0);
-    label.querySelector("output")!.textContent = total === undefined ? "計算中" : less(total);
+    label.querySelector(".value")!.textContent = total === undefined ? t().computing : less(total);
   }
 }
 
 function showBands(rows: Attenuation[] | null): void {
   const heights = FLOOR_HEIGHTS[setup.site];
-  const head = ["頻帶", ...heights.map((_, floor) => FLOOR_NAMES[floor]!)].map((text) =>
+  const head = [t().band, ...heights.map((_, floor) => t().floors[floor]!)].map((text) =>
     Object.assign(document.createElement("th"), { scope: "col", textContent: text }),
   );
   find("#street-head")?.replaceChildren(...head);
@@ -335,15 +336,14 @@ function render(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("#scenarios button")) {
     button.setAttribute("aria-pressed", String(button.value === scenario?.id));
   }
-  setText("#scenario-note", scenario?.noteZh ?? "自訂方案。");
-  setText("#scenario-note-en", scenario?.noteEn ?? "Custom plans.");
+  setText("#scenario-note", (getLang() === "en" ? scenario?.noteEn : scenario?.noteZh) ?? t().customNote);
   for (const input of document.querySelectorAll<HTMLInputElement>("#sides input")) {
     input.checked = input.value === setup.side;
   }
   setText("#plan-a", describe(setup.a));
   setText("#plan-b", describe(setup.b));
   find<HTMLElement>("#wall-error")!.hidden = !hasDrawnWalls(setup);
-  setText("#editing", SIDE_NAMES[setup.side]);
+  setText("#editing", t().sides[setup.side]);
   fitCanvas();
   editor.show(setup);
   find("#undo")!.setAttribute("aria-disabled", String(past.length === 0));
@@ -353,7 +353,7 @@ function render(): void {
   showBands(rows);
   find<HTMLButtonElement>("#save-card")!.disabled = !rows;
   const url = new URL(location.href);
-  url.search = encodeSetup(setup);
+  url.search = withLang(encodeSetup(setup), getLang());
   url.hash = "";
   find<HTMLInputElement>("#link")!.value = url.href;
   renderSound(rows);
@@ -383,8 +383,8 @@ function apply(next: Setup, remember = true): void {
   }
   setup = next;
   home = scenarioOf(setup) ?? home;
-  history.replaceState(null, "", `?${encodeSetup(setup)}`);
-  setText("#share-status", "");
+  history.replaceState(null, "", `?${withLang(encodeSetup(setup), getLang())}`);
+  say("#share-status", () => "");
   writeForm();
   updateStreet();
 }
@@ -407,10 +407,9 @@ function updateStreet(): void {
     engine = await engineReady;
     await solverReady;
     const running = engine;
-    const status = find<HTMLElement>("#street-status")!;
     const bar = find<HTMLProgressElement>("#street-progress")!;
     if (!running) {
-      status.textContent = "這個瀏覽器無法執行模擬，請看下面的公式估算。 / Simulation is not available in this browser.";
+      say("#street-status", () => t().noSimulation);
       return;
     }
     const run = (street: Street, animate: boolean) =>
@@ -434,10 +433,11 @@ function updateStreet(): void {
       for (const side of [setup.side === "a" ? "b" : "a", setup.side] as const) {
         const street = streetOf(setup, side);
         if (cache.has(keyOf(street))) continue;
-        status.textContent = `模擬 ${SIDE_NAMES[side]}…… / Simulating ${side.toUpperCase()}…`;
+        say("#street-status", () => t().simulating(t().sides[side]));
         bar.hidden = false;
         const watched = solver !== null && side === setup.side;
-        if (watched) find<HTMLElement>("#wave")!.classList.remove("stale");
+        // 減少動態時畫布不跟著跑，算完才放靜態圖
+        if (watched && !calm.matches) find<HTMLElement>("#wave")!.classList.remove("stale");
         pictured = "";
         const transfers = await run(street, watched && !calm.matches);
         if (!transfers) return false;
@@ -465,8 +465,8 @@ function updateStreet(): void {
     bar.hidden = true;
     results = lookUp();
     render();
-    const { route, note } = chooseBackend({ hasWebGpu, hasWasm: true, hasWebGpuSolver: solver !== null });
-    status.textContent = `完成。目前路線：${route}。${note}`;
+    const { route } = chooseBackend({ hasWebGpu, hasWasm: true, hasWebGpuSolver: solver !== null });
+    say("#street-status", () => t().done(route, routeNote(route)));
     document.documentElement.dataset["ready"] = "1";
   });
 }
@@ -494,14 +494,14 @@ function renderSound(rows: Attenuation[] | null): void {
   listener.set(voice());
   find<HTMLElement>("#limited")!.hidden = true;
   listenButton.setAttribute("aria-pressed", String(on));
-  listenButton.textContent = on ? "停止試聽 Stop" : "開啟試聽 Listen";
+  listenButton.textContent = on ? t().listenStop : t().listenStart;
   setText("#volume-value", `${volume.value.replace("-", "−")} dB`);
   const total = rows?.[setup.floor]?.total;
-  const where = `${FLOOR_NAMES[setup.floor]}、${SIDE_NAMES[setup.side]}`;
-  if (!Listener.supported) setText("#listen-status", "這個瀏覽器不支援 AudioWorklet，無法試聽。 / Listening is not supported.");
-  else if (!on) setText("#listen-status", "目前靜音。 / Muted.");
-  else if (total === undefined) setText("#listen-status", "算好之後就會出聲。 / Sound starts when the simulation is done.");
-  else setText("#listen-status", `正在播放：${where}。B 比 A ${less(total)}。`);
+  const where = t().playingWhere(t().floors[setup.floor]!, t().sides[setup.side]);
+  if (!Listener.supported) setText("#listen-status", t().listenUnsupported);
+  else if (!on) setText("#listen-status", t().muted);
+  else if (total === undefined) setText("#listen-status", t().soundPending);
+  else setText("#listen-status", t().playing(where, less(total)));
 }
 
 function stopListening(): void {
@@ -521,7 +521,7 @@ listenButton.addEventListener("click", () => {
   started.catch((error: unknown) => {
     console.error(error);
     render();
-    setText("#listen-status", "無法開啟聲音。 / Could not start audio.");
+    setText("#listen-status", t().listenFailed);
   });
 });
 volume.addEventListener("input", render);
@@ -534,9 +534,8 @@ addEventListener("pagehide", stopListening);
 // ── 操作 ────────────────────────────────────────
 
 find("#scenarios")?.append(
-  ...SCENARIOS.map(({ id, zh, en }) => {
-    const button = Object.assign(document.createElement("button"), { type: "button", value: id, textContent: zh });
-    button.append(Object.assign(document.createElement("span"), { lang: "en", textContent: en }));
+  ...SCENARIOS.map(({ id }) => {
+    const button = Object.assign(document.createElement("button"), { type: "button", value: id });
     button.addEventListener("click", () => {
       home = SCENARIOS.find((s) => s.id === id)!;
       apply(home.setup);
@@ -565,10 +564,10 @@ find("#copy")?.addEventListener("click", async () => {
   const link = find<HTMLInputElement>("#link")!;
   try {
     await navigator.clipboard.writeText(link.value);
-    setText("#share-status", "已複製連結。 / Link copied.");
+    say("#share-status", () => t().copied);
   } catch {
     link.select();
-    setText("#share-status", "瀏覽器不允許自動複製，請自己複製上面的連結。 / Please copy the link above.");
+    say("#share-status", () => t().copyByHand);
   }
 });
 find("#save-card")?.addEventListener("click", async () => {
@@ -576,20 +575,100 @@ find("#save-card")?.addEventListener("click", async () => {
   const scenario = scenarioOf(setup);
   const card = Object.assign(document.createElement("canvas"), CARD);
   const bars = reduction(engine, setup, results)
-    .map(({ total }, floor) => ({ label: `${FLOOR_NAMES[floor]} ${FLOOR_HEIGHTS[setup.site][floor]} m`, value: total }))
+    .map(({ total }, floor) => ({ label: `${t().floors[floor]} ${FLOOR_HEIGHTS[setup.site][floor]} m`, value: total }))
     .toReversed();
-  const title = scenario ? `${scenario.zh} · ${scenario.en}` : "自訂方案 · Custom plans";
-  drawCard(card, { title, before: describe(setup.a), after: describe(setup.b), drawn: hasDrawnWalls(setup) }, bars);
-  await downloadCard(card, `sound-barrier-${scenario?.id ?? "custom"}.png`);
+  const title = (getLang() === "en" ? scenario?.en : scenario?.zh) ?? t().cardCustom;
+  try {
+    drawCard(card, { title, before: describe(setup.a), after: describe(setup.b), drawn: hasDrawnWalls(setup) }, bars);
+    await downloadCard(card, `sound-barrier-${scenario?.id ?? "custom"}.png`);
+  } catch (error) {
+    console.error(error);
+    say("#share-status", () => t().imageFailed);
+  }
+});
+
+// ── 語言 ────────────────────────────────────────
+
+const langButton = find<HTMLButtonElement>("#lang")!;
+
+/** index.html 裡固定的文字，和程式建立的情境按鈕 */
+function applyStatic(): void {
+  const messages = t();
+  document.documentElement.lang = getLang();
+  document.title = messages.title;
+  find<HTMLMetaElement>('meta[name="description"]')!.content = messages.description;
+  for (const element of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
+    element.textContent = messages[element.dataset["i18n"] as TextKey];
+  }
+  for (const element of document.querySelectorAll<HTMLElement>("[data-i18n-label]")) {
+    element.setAttribute("aria-label", messages[element.dataset["i18nLabel"] as TextKey]);
+  }
+  langButton.textContent = messages.langSwitch;
+  langButton.lang = getLang() === "en" ? "zh-TW" : "en";
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#scenarios button")) {
+    const scenario = SCENARIOS.find((s) => s.id === button.value)!;
+    button.textContent = getLang() === "en" ? scenario.en : scenario.zh;
+  }
+}
+
+/** 原地換語言：情境、復原紀錄、試聽都不動，網址只改 lang */
+langButton.addEventListener("click", () => {
+  setLang(getLang() === "en" ? "zh-TW" : "en");
+  const query = withLang(location.search, getLang());
+  history.replaceState(null, "", query ? `?${query}` : location.pathname);
+  applyStatic();
+  for (const [selector, text] of live) setText(selector, text());
+  editor.relabel();
+  render();
+});
+
+// ── 波形配色與減少動態 ──────────────────────────
+
+const palettePicker = find<HTMLSelectElement>("#palette")!;
+const palette = (): Palette => (isPalette(palettePicker.value) ? palettePicker.value : "default");
+// 系統要求高對比時，預設就用黑底那一組
+if (matchMedia("(forced-colors: active), (prefers-contrast: more)").matches) palettePicker.value = "contrast";
+
+function applyPalette(): void {
+  say("#palette-legend", () => t().paletteLegend[palette()]);
+  if (!solver) return;
+  find("#section")!.setAttribute("data-palette", palette());
+  solver.setColors(PALETTES[palette()]);
+}
+
+/** 停著的圖重畫一次；還在算的話下一個畫面就會用新設定 */
+function repaint(): void {
+  if (!results) return;
+  pictured = "";
+  updateStreet();
+}
+
+palettePicker.addEventListener("change", () => {
+  applyPalette();
+  repaint();
+});
+calm.addEventListener("change", () => {
+  find<HTMLElement>("#calm-note")!.hidden = !calm.matches;
+  repaint();
 });
 
 const canvas = find<HTMLCanvasElement>("#wave");
 void solverReady.then(() => {
   if (canvas) canvas.hidden = solver === null;
+  find<HTMLElement>("#wave-options")!.hidden = solver === null;
+  applyPalette();
 });
 
 screenForm?.addEventListener("change", updateScreen);
-if (location.search && !shared) setText("#share-status", "連結裡的設定不完整，改用預設情境。 / Invalid link, showing the default.");
+applyStatic();
+langButton.hidden = false;
+find<HTMLElement>("#calm-note")!.hidden = !calm.matches;
+say("#street-status", () => t().loading);
+const given = new URLSearchParams(location.search);
+if (!shared && ["site", "a", "b", "floor", "side"].some((key) => given.has(key))) {
+  say("#share-status", () => t().invalidLink);
+}
 writeForm();
 updateStreet();
 updateScreen();
+registerWebMcp();
