@@ -55,7 +55,7 @@ export const SCENARIOS: readonly Scenario[] = [
     en: "Main road 50→30",
     noteZh: "市區主幹道，沒有隔音設施，只把時速從 50 降到 30 km。車流量不變。",
     noteEn: "City road, no barrier. Only the speed drops from 50 to 30 km/h at the same flow.",
-    setup: { site: "ground", a: road(50, 0.1), b: road(30, 0.1), floor: 1, side: "a" },
+    setup: { site: "ground", a: road(50, 0.1), b: road(30, 0.1), floor: 1, side: "b" },
   },
   {
     id: "viaduct",
@@ -68,7 +68,7 @@ export const SCENARIOS: readonly Scenario[] = [
       a: { ...road(70, 0.1), shape: "vertical", height: 1 },
       b: { ...road(70, 0.1), shape: "t-top", height: 3 },
       floor: 4,
-      side: "a",
+      side: "b",
     },
   },
   {
@@ -83,7 +83,7 @@ export const SCENARIOS: readonly Scenario[] = [
       a: road(90, 0.2),
       b: { ...road(90, 0.2), shape: "berm-arc", height: 4.5 },
       floor: 1,
-      side: "a",
+      side: "b",
     },
   },
   {
@@ -97,7 +97,7 @@ export const SCENARIOS: readonly Scenario[] = [
       a: road(50, 0.1),
       b: { ...road(50, 0.1), shape: "trees", height: 5 },
       floor: 1,
-      side: "a",
+      side: "b",
     },
   },
 ];

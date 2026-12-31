@@ -151,8 +151,8 @@ describe("方案與網址", () => {
 
   it("舊的分享網址仍然打得開", () => {
     const old = "site=elevated&a=vertical_1_0_dense_70_10&b=t-top_3_0_dense_70_10&floor=5&side=a";
-    expect(decodeSetup(old)).toEqual(SCENARIOS[1]!.setup);
-    expect(encodeSetup(SCENARIOS[1]!.setup)).toBe(old);
+    expect(decodeSetup(old)).toEqual({ ...SCENARIOS[1]!.setup, side: "a" });
+    expect(encodeSetup({ ...SCENARIOS[1]!.setup, side: "a" })).toBe(old);
   });
 
   it.each([
