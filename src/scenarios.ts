@@ -72,7 +72,7 @@ export const SCENARIOS: readonly Scenario[] = [
   },
   {
     id: "freeway",
-    zh: "土堤＋半罩",
+    zh: "土堤＋弧形牆",
     en: "Berm + curved barrier",
     noteZh:
       "國道旁 1.5 m 高的草地土堤，頂上再立弧形牆，總高 4.5 m。弧頂只伸向車道 1.5 m，沒有蓋住車道，不是全罩。",

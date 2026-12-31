@@ -172,10 +172,10 @@ const SHAPE_NAMES: Record<Shape, string> = {
   vertical: "直立牆",
   "t-top": "T 型牆",
   "y-top": "Y 型牆",
-  arc: "弧形半罩",
+  arc: "弧形牆",
   berm: "土堤",
   hedge: "綠籬",
-  "berm-arc": "土堤＋弧形半罩",
+  "berm-arc": "土堤＋弧形牆",
   trees: "一排樹",
 };
 
