@@ -5,7 +5,7 @@ import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
 import { FADE_IN, PROCESSOR, TrafficSynth, type Voice } from "../audio/synth.ts";
 import workletUrl from "../audio/worklet.ts?worker&url";
 import { reduction, SCENARIOS, streetOf, voiceOf, type Results } from "../scenarios.ts";
-import { Engine, SHAPES, type ShotInfo } from "../shot.ts";
+import { Engine, SHAPES, type ShotInfo, type Street } from "../shot.ts";
 import { attenuation, BASELINE, DX_GPU, runStreet, type Transfers } from "../street.ts";
 import { createSolver, type GpuSolver } from "./solver.ts";
 
@@ -218,6 +218,22 @@ async function gateD(gpu: GpuSolver, engine: Engine, kind: 3 | 4): Promise<Check
   };
 }
 
+/** 自己畫的牆：地面與高架各一組。牆極高又緊貼聲源的組合沒過逐格門檻，數字與原因在 docs/PHYSICS.md 第 12 節。 */
+const DRAWN: Record<string, Street> = {
+  "三段牆 ground": {
+    ...BASELINE,
+    shape: "walls",
+    walls: [{ at: 3.5, height: 2 }, { at: 5, height: 3.5 }, { at: 8, height: 5 }],
+    absorptive: true,
+  },
+  "兩段牆 elevated": {
+    ...BASELINE,
+    shape: "walls",
+    walls: [{ at: 2, height: 2 }, { at: 4.3, height: 3.7 }],
+    site: "elevated",
+  },
+};
+
 /** 每一種設施都比一次，介質全部用上（吸音牆面、多孔隙鋪面）。 */
 async function media(): Promise<{ checks: Check[] }> {
   const engine = await loadEngine();
@@ -225,13 +241,19 @@ async function media(): Promise<{ checks: Check[] }> {
   if (!gpu) throw new Error("拿不到 WebGPU 裝置");
   const checks: Check[] = [];
   const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2, "berm-arc": 4.5, trees: 5 };
+  const keep = (all: Check[]) => {
+    const worst = all.filter((c) => !c.ok);
+    checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
+  };
   try {
     const scenes = [...SHAPES.map((shape) => ({ shape, site: "ground" }) as const), { shape: "t-top", site: "elevated" } as const];
     for (const { shape, site } of scenes) {
       const scene = { shape, height: heights[shape], absorptive: true, road: "porous", site } as const;
       const all = await matchCpu(gpu, engine, `${shape} ${site}`, engine.loadStreet(scene, 1 / 40));
-      const worst = all.filter((c) => !c.ok);
-      checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
+      keep(all);
+    }
+    for (const [name, scene] of Object.entries(DRAWN)) {
+      keep(await matchCpu(gpu, engine, name, engine.loadStreet(scene, 1 / 40)));
     }
     return { checks };
   } finally {
@@ -262,6 +284,9 @@ async function street(): Promise<{ checks: Check[] }> {
       walls.push((await runStreet(engine, gpu, scene, immediately))!);
       if (height === 3) allocations = gpu.allocations;
     }
+    const own = { ...BASELINE, shape: "walls" as const, walls: [{ at: 5, height: 3 }] };
+    const drawn = (await runStreet(engine, gpu, own, immediately))!;
+    const apart = Math.max(...drawn.flatMap((row, r) => row.map((v, b) => Math.abs(v - walls[1]![r]![b]!))));
     const total = (wall: number, floor: number, kmh: number, heavy: number) =>
       attenuation(engine, walls[0]!, walls[wall]!, { kmh, heavy })[floor]!.total;
     const checks: Check[] = [
@@ -270,6 +295,7 @@ async function street(): Promise<{ checks: Check[] }> {
         value: `前兩個場景 ${allocations} 個，之後再配置 ${gpu.allocations - allocations} 個`,
         ok: gpu.allocations === allocations,
       },
+      { name: "自己畫的牆和固定直立牆 3 m 同位置", value: `最多差 ${apart} dB`, ok: apart === 0 },
     ];
     for (const floor of [0, 1, 2]) {
       const byHeight = [0, 1, 2].map((wall) => total(wall, floor, 50, 0.1));

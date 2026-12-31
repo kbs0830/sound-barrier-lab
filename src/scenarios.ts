@@ -12,6 +12,7 @@ import {
   type Transfers,
 } from "./street.ts";
 import type { Voice } from "./audio/synth.ts";
+import { tenths, wallsFit, withWalls } from "./walls.ts";
 
 export type Side = "a" | "b";
 /** 一個方案。道路位置兩個方案共用，放在 Setup。 */
@@ -102,20 +103,25 @@ export const SCENARIOS: readonly Scenario[] = [
 ];
 
 export const streetOf = (setup: Setup, side: Side): Street => {
-  const { shape, height, absorptive, road: surface } = setup[side];
-  return { shape, height, absorptive, road: surface, site: setup.site };
+  const { shape, height, walls, absorptive, road: surface } = setup[side];
+  return { shape, height, ...(walls && { walls }), absorptive, road: surface, site: setup.site };
 };
 
-/** 哪個情境和目前的設定一樣（不看樓層與正在看哪一邊） */
-export const scenarioOf = (setup: Setup): Scenario | undefined => {
-  const key = (s: Setup) => encodeSetup({ ...s, floor: 0, side: "a" });
-  return SCENARIOS.find((scenario) => key(scenario.setup) === key(setup));
-};
+/** 只看兩個方案與道路位置（不看樓層與正在看哪一邊），用來比對是不是同一組方案 */
+export const plansOf = (setup: Setup) => encodeSetup({ ...setup, floor: 0, side: "a" });
+
+/** 哪個情境和目前的設定一樣 */
+export const scenarioOf = (setup: Setup): Scenario | undefined =>
+  SCENARIOS.find((scenario) => plansOf(scenario.setup) === plansOf(setup));
 
 // ── 分享網址 ────────────────────────────────────
 
+/** 自己畫的牆放在高度那一欄：離聲源.高度，單位 0.1 m，用 * 隔開，例如 walls_35.20*80.45 */
+const encodeHeight = ({ height, walls }: Plan) =>
+  walls ? walls.map((wall) => `${tenths(wall.at)}.${tenths(wall.height)}`).join("*") : height;
+
 const encodePlan = (p: Plan) =>
-  [p.shape, p.height, p.absorptive ? 1 : 0, p.road, p.kmh, Math.round(p.heavy * 100)].join("_");
+  [p.shape, encodeHeight(p), p.absorptive ? 1 : 0, p.road, p.kmh, Math.round(p.heavy * 100)].join("_");
 
 export function encodeSetup({ site, a, b, floor, side }: Setup): string {
   return new URLSearchParams({ site, a: encodePlan(a), b: encodePlan(b), floor: String(floor + 1), side }).toString();
@@ -123,16 +129,27 @@ export function encodeSetup({ site, a, b, floor, side }: Setup): string {
 
 function decodePlan(text: string | null, site: Setup["site"]): Plan | null {
   const [name, tall, absorptive, surface, speed, percent, ...rest] = (text ?? "").split("_");
-  const shape = SHAPES.find((s) => s === name);
+  const drawn = name === "walls";
+  const shape = drawn ? "walls" : SHAPES.find((s) => s === name);
   const kmh = KMH.find((v) => String(v) === speed);
   if (!shape || !kmh || rest.length > 0 || !fits(shape, site)) return null;
   if ((surface !== "dense" && surface !== "porous") || (absorptive !== "0" && absorptive !== "1")) return null;
-  const [height, heavy] = [Number(tall || Number.NaN), Number(percent || Number.NaN)];
+  const heavy = Number(percent || Number.NaN);
+  if (!(heavy >= 0 && heavy <= 50 && Number.isInteger(heavy / 5))) return null;
+  const plan: Plan = { shape, height: 0, absorptive: absorptive === "1", road: surface, kmh, heavy: heavy / 100 };
+  if (drawn) {
+    if (!/^\d+\.\d+(\*\d+\.\d+)*$/.test(tall ?? "")) return null;
+    const walls = tall!.split("*").map((wall) => {
+      const [at, height] = wall.split(".").map((v) => Number(v) / 10);
+      return { at: at!, height: height! };
+    });
+    return wallsFit(walls, site) ? withWalls(plan, walls) : null;
+  }
+  const height = Number(tall || Number.NaN);
   const [low, high] = HEIGHT_RANGE[shape];
   // 和畫面上的滑桿同樣的刻度，網址不能放任意數字
   if (!(height >= low && height <= high && Number.isInteger(height * 2))) return null;
-  if (!(heavy >= 0 && heavy <= 50 && Number.isInteger(heavy / 5))) return null;
-  return { shape, height, absorptive: absorptive === "1", road: surface, kmh, heavy: heavy / 100 };
+  return { ...plan, height };
 }
 
 /** 有任何一項不認得就整份不用，不猜。 */

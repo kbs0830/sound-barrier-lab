@@ -26,11 +26,24 @@ export const HEIGHT_RANGE: Record<Shape, readonly [number, number]> = {
   hedge: [0.5, 2],
   "berm-arc": [3.5, 6],
   trees: [3, 6],
+  walls: [0, 0],
 };
 
 /** 土堤與植物不會長在橋面上。 */
 export const fits = (shape: Shape, site: Street["site"]) =>
   site === "ground" || !["berm", "hedge", "berm-arc", "trees"].includes(shape);
+
+/** 剖面圖涵蓋的範圍（m）：整個 1/70 m 網格，含吸收邊界。x = 0 是固定設施靠建築那一面。 */
+export const SECTION = {
+  left: -7 - 20 / 70,
+  bottom: -2 / 70,
+  width: 1214 / 70,
+  height: { ground: 687 / 70, elevated: 1107 / 70 },
+} as const;
+/** 聲源的 x、接收點的 x、外牆的 x（m） */
+export const [SOURCE_X, RECEIVER_X, FACADE_X] = [-5, 9, 10] as const;
+/** 路面離地（m） */
+export const ROAD_Y = { ground: 0, elevated: 7 } as const;
 
 export interface Traffic {
   kmh: number;
