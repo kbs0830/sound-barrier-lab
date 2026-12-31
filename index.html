@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'"
     />
-    <title>隔音牆插入損失｜Sound Barrier Lab</title>
+    <title>隔音牆能擋掉多少聲音｜Sound Barrier Lab</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -21,81 +21,136 @@
       </p>
 
       <section aria-labelledby="street-title">
-        <h2 id="street-title">街道剖面 <span lang="en">Street section</span></h2>
-        <p>
-          左邊是車道，中間是隔音設施（離車道 5 m），右邊是建築外牆（離設施 10 m）。數字是比「沒有設施、一般柏油、時速 50 km、大車
-          10%」少幾分貝；負數代表變大聲。
-        </p>
-        <p lang="en">
-          Road on the left, barrier 5 m away, facade 10 m behind it. Values are decibels below the reference: no
-          barrier, dense asphalt, 50 km/h, 10% heavy vehicles. Negative means louder.
-        </p>
-        <form id="street">
-          <div class="field">
-            <label for="shape">設施 <span lang="en">Barrier</span></label>
-            <select id="shape" name="shape">
-              <option value="none">沒有 None</option>
-              <option value="vertical" selected>直立牆 Vertical wall</option>
-              <option value="t-top">T 型頂 T-top</option>
-              <option value="y-top">Y 型頂 Y-top</option>
-              <option value="arc">弧形半罩 Curved</option>
-              <option value="berm">低矮土堤 Low earth berm</option>
-              <option value="hedge">綠籬 Hedge</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="wall">高度 <span lang="en">Height</span></label>
-            <input id="wall" name="wall" type="range" min="0.5" max="6" step="0.5" value="3" />
-            <output id="wall-value" for="wall">3.0 m</output>
-          </div>
-          <div class="field">
-            <label for="speed">車速 <span lang="en">Speed</span></label>
-            <select id="speed" name="speed">
-              <option value="30">30 km/h</option>
-              <option value="50" selected>50 km/h</option>
-              <option value="70">70 km/h</option>
-              <option value="90">90 km/h</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="heavy">大車比例 <span lang="en">Heavy vehicles</span></label>
-            <input id="heavy" name="heavy" type="range" min="0" max="50" step="5" value="10" />
-            <output id="heavy-value" for="heavy">10%</output>
-          </div>
-          <fieldset>
-            <legend>路面 / Road surface</legend>
-            <label><input type="radio" name="road" value="dense" checked /> 一般柏油 Dense</label>
-            <label><input type="radio" name="road" value="porous" /> 多孔隙 Porous</label>
-          </fieldset>
-          <label><input id="absorptive" name="absorptive" type="checkbox" /> 牆面吸音 Absorptive face</label>
-        </form>
+        <h2 id="street-title">選一個情境，看改造前後差多少 <span lang="en">Pick a scenario</span></h2>
+        <div id="scenarios" class="choices" role="group" aria-label="情境 / Scenarios"></div>
+        <p id="scenario-note"></p>
+        <p id="scenario-note-en" lang="en"></p>
+
         <canvas id="wave" width="1240" height="694" role="img" aria-label="聲波傳播動畫 / Sound wave animation" hidden></canvas>
         <p id="street-status" role="status">需要 JavaScript 才能模擬。</p>
         <progress id="street-progress" aria-label="模擬進度 / Progress" hidden></progress>
-        <table>
-          <caption>
-            比基準少幾 dB <span lang="en">Decibels below the reference</span>
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">頻帶<br /><span lang="en">Band</span></th>
-              <th scope="col">一樓<br />1.5 m</th>
-              <th scope="col">二樓<br />4.5 m</th>
-              <th scope="col">三樓<br />7.5 m</th>
-            </tr>
-          </thead>
-          <tbody id="street-rows">
-            <tr><th scope="row">dB(A)</th><td>—</td><td>—</td><td>—</td></tr>
-          </tbody>
-        </table>
+
+        <fieldset id="sides" class="choices">
+          <legend>切換 A／B <span lang="en">Switch A/B</span></legend>
+          <label class="choice"><input type="radio" name="side" value="a" checked /> A 改造前 <span lang="en">Before</span></label>
+          <label class="choice"><input type="radio" name="side" value="b" /> B 改造後 <span lang="en">After</span></label>
+        </fieldset>
+        <dl id="plans">
+          <dt>A</dt>
+          <dd id="plan-a">—</dd>
+          <dt>B</dt>
+          <dd id="plan-b">—</dd>
+        </dl>
+
+        <fieldset id="floors">
+          <legend>各樓層：B 比 A 少幾 dB(A)，點一層來聽 <span lang="en">Reduction by floor, pick one to hear</span></legend>
+          <div id="floor-rows"></div>
+        </fieldset>
+
+        <h3>戴耳機聽 <span lang="en">Listen</span></h3>
+        <p class="notice">
+          這是相對衰減的模擬試聽，不是校正過的分貝計。請先把裝置音量調小，再按開啟。
+          <span lang="en">Simulated relative attenuation, not a calibrated meter. Turn your device volume down first.</span>
+        </p>
+        <button id="listen" type="button" aria-pressed="false" disabled>開啟試聽 Listen</button>
+        <div class="field">
+          <label for="volume">音量 <span lang="en">Volume</span></label>
+          <input id="volume" type="range" min="-30" max="0" step="3" value="-15" />
+          <output id="volume-value" for="volume">−15 dB</output>
+        </div>
+        <p id="listen-status" role="status"></p>
+        <p id="limited" class="notice" hidden>
+          限制器正在壓低尖峰，現在聽到的 A／B 差距比算出來的小。請把音量滑桿調低。
+          <span lang="en">The limiter is active, so the A/B difference you hear is too small. Lower the volume slider.</span>
+        </p>
+
+        <details>
+          <summary>各頻帶少幾 dB <span lang="en">Reduction by band</span></summary>
+          <table>
+            <caption>
+              B 比 A 少幾 dB，負數是變大聲 <span lang="en">Reduction from A to B; negative means louder</span>
+            </caption>
+            <thead>
+              <tr id="street-head"></tr>
+            </thead>
+            <tbody id="street-rows"></tbody>
+          </table>
+        </details>
+
+        <details id="edit">
+          <summary>自己改方案 <span id="editing">A 改造前</span> <span lang="en">Edit this plan</span></summary>
+          <form id="street">
+            <div class="field">
+              <label for="site">道路位置（A、B 共用） <span lang="en">Road</span></label>
+              <select id="site" name="site">
+                <option value="ground">地面道路 Ground level</option>
+                <option value="elevated">高架橋面，離地 7 m Viaduct</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="shape">設施 <span lang="en">Barrier</span></label>
+              <select id="shape" name="shape">
+                <option value="none">沒有 None</option>
+                <option value="vertical">直立牆 Vertical wall</option>
+                <option value="t-top">T 型頂 T-top</option>
+                <option value="y-top">Y 型頂 Y-top</option>
+                <option value="arc">弧形半罩 Curved</option>
+                <option value="berm">低矮土堤 Low earth berm</option>
+                <option value="berm-arc">土堤＋弧形半罩 Berm + curved</option>
+                <option value="hedge">綠籬 Hedge</option>
+                <option value="trees">一排樹 Row of trees</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="wall">高度 <span lang="en">Height</span></label>
+              <input id="wall" name="wall" type="range" min="0.5" max="6" step="0.5" value="3" />
+              <output id="wall-value" for="wall">3.0 m</output>
+            </div>
+            <div class="field">
+              <label for="speed">車速 <span lang="en">Speed</span></label>
+              <select id="speed" name="speed">
+                <option value="30">30 km/h</option>
+                <option value="50">50 km/h</option>
+                <option value="70">70 km/h</option>
+                <option value="90">90 km/h</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="heavy">大車比例 <span lang="en">Heavy vehicles</span></label>
+              <input id="heavy" name="heavy" type="range" min="0" max="50" step="5" value="10" />
+              <output id="heavy-value" for="heavy">10%</output>
+            </div>
+            <fieldset>
+              <legend>路面 / Road surface</legend>
+              <label><input type="radio" name="road" value="dense" checked /> 一般柏油 Dense</label>
+              <label><input type="radio" name="road" value="porous" /> 多孔隙 Porous</label>
+            </fieldset>
+            <label><input id="absorptive" name="absorptive" type="checkbox" /> 牆面吸音 Absorptive face</label>
+          </form>
+        </details>
+
+        <h3>分享 <span lang="en">Share</span></h3>
+        <div class="choices">
+          <button id="copy" type="button">複製連結 Copy link</button>
+          <button id="save-card" type="button" disabled>下載結果圖 Save image</button>
+        </div>
+        <input id="link" type="text" readonly aria-label="分享連結 / Share link" />
+        <p id="share-status" role="status"></p>
+
+        <h3>這些數字怎麼來的 <span lang="en">Assumptions</span></h3>
         <ul>
-          <li>二維模型：等於道路與牆沿路無限長。尺寸是示範用的假設，不代表任何實際路段。</li>
-          <li>同樣車流量下降速，路上同時的車會變多；大車多時低頻可能反而變大。</li>
-          <li>1 m 厚的綠籬幾乎不擋聲音，這是依 ISO 9613-2 的數字算的，不是程式壞掉。</li>
+          <li>二維模型：等於道路與牆沿路無限長。車道離設施 5 m、設施離外牆 10 m，都是示範用的假設，不代表任何實際路段。</li>
+          <li>高架情境：橋面離地 7 m、護欄高 1 m 是假設；橋下道路的聲音沒有算。</li>
+          <li>超過 20 dB 的降幅偏樂觀：沒有算穿過牆的聲音、風與散射，道路也不會無限長。</li>
+          <li>同樣車流量下降速，路上同時的車會變多；大車多時低頻可能反而變大。沒有算機車。</li>
+          <li>樹與綠籬照 ISO 9613-2 的枝葉衰減算，幾乎不擋聲音；樹幹與鬆軟土壤沒有算。</li>
           <li>多孔隙鋪面只算吸音，沒有算輪胎噪音本身變小；吸音牆面的吸音係數 0.8 是假設值。</li>
+          <li>試聽的聲音是合成的，只有 125 Hz 到 2 kHz 五個頻帶。每 3.6 秒過一輛「平均車」、引擎轉速固定，都是假設。</li>
+          <li>試聽時 A、B 與所有樓層用同一個音量基準，切換聽到的差距就是算出來的差距。還沒有請真人做過聽感測試。</li>
           <li lang="en">
-            2D model with assumed dimensions. A 1 m hedge blocks almost nothing (ISO 9613-2). Slower traffic at the
-            same flow means more vehicles on the road, so low bands can get louder. Sources: docs/PHYSICS.md.
+            2D model with assumed dimensions. Foliage blocks almost nothing (ISO 9613-2). Slower traffic at the same
+            flow means more vehicles on the road, so low bands can get louder. The sound is synthesized (125 Hz to 2
+            kHz) and has not been validated by listeners. Sources: docs/PHYSICS.md.
           </li>
         </ul>
       </section>
