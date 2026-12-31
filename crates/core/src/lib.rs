@@ -10,6 +10,7 @@ pub mod scenario;
 pub mod shot;
 pub mod street;
 pub mod theory;
+pub mod traffic;
 
 /// 聲速（m/s）。假設乾空氣、約 20 °C。
 pub const C: f64 = 343.0;
