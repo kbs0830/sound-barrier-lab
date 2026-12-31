@@ -26,15 +26,36 @@
         <p id="scenario-note"></p>
         <p id="scenario-note-en" lang="en"></p>
 
-        <canvas id="wave" width="1240" height="694" role="img" aria-label="聲波傳播動畫 / Sound wave animation" hidden></canvas>
+        <div id="section" role="group" aria-label="剖面圖，可以改牆 / Cross-section with editable walls">
+          <canvas id="wave" class="stale" width="1240" height="702" role="img" aria-label="聲波傳播動畫 / Sound wave animation" hidden></canvas>
+          <svg id="outline" aria-hidden="true"></svg>
+        </div>
+        <p id="wall-readout" role="status"></p>
+        <p class="hint">
+          拖圓點改牆：上下是高度、左右是位置，放開才重算；點空白處加一段牆。左邊圓點是車道聲源，右邊是建築。
+          <span lang="en">Drag a handle to move a wall or change its height. Tap an empty spot to add one.</span>
+        </p>
         <p id="street-status" role="status">需要 JavaScript 才能模擬。</p>
         <progress id="street-progress" aria-label="模擬進度 / Progress" hidden></progress>
 
         <fieldset id="sides" class="choices">
           <legend>切換 A／B <span lang="en">Switch A/B</span></legend>
-          <label class="choice"><input type="radio" name="side" value="a" checked /> A 改造前 <span lang="en">Before</span></label>
-          <label class="choice"><input type="radio" name="side" value="b" /> B 改造後 <span lang="en">After</span></label>
+          <label class="choice"><input type="radio" name="side" value="a" /> A 改造前 <span lang="en">Before</span></label>
+          <label class="choice"><input type="radio" name="side" value="b" checked /> B 改造後 <span lang="en">After</span></label>
         </fieldset>
+        <div class="choices" role="group" aria-label="改牆 / Edit walls">
+          <button id="add-wall" type="button">新增一段牆 Add wall</button>
+          <button id="undo" type="button" aria-disabled="true">復原 Undo</button>
+          <button id="reset" type="button" aria-disabled="true">回到情境預設 Reset</button>
+        </div>
+        <details id="wall-numbers">
+          <summary>用數字改牆或刪除 <span lang="en">Edit or delete walls by number</span></summary>
+          <p>
+            每 0.1 m 一格，畫面上的數字就是模擬採用的值。離聲源的距離量到牆靠建築那一面，牆厚固定 0.2 m。
+            <span lang="en">Values snap to 0.1 m and are used as shown. Wall thickness is 0.2 m.</span>
+          </p>
+          <div id="wall-rows"></div>
+        </details>
         <dl id="plans">
           <dt>A</dt>
           <dd id="plan-a">—</dd>
@@ -45,6 +66,10 @@
         <fieldset id="floors">
           <legend>各樓層：B 比 A 少幾 dB(A)，點一層來聽 <span lang="en">Reduction by floor, pick one to hear</span></legend>
           <div id="floor-rows"></div>
+          <p id="wall-error" hidden>
+            自己畫的牆，數字大約有 ±1 dB 誤差；差距比這小的兩種畫法分不出高低。
+            <span lang="en">Drawn walls: about ±1 dB error. Smaller differences between two layouts are not meaningful.</span>
+          </p>
         </fieldset>
 
         <h3>戴耳機聽 <span lang="en">Listen</span></h3>
@@ -99,6 +124,7 @@
                 <option value="berm-arc">土堤＋弧形牆 Berm + curved</option>
                 <option value="hedge">綠籬 Hedge</option>
                 <option value="trees">一排樹 Row of trees</option>
+                <option value="walls" disabled hidden>自己畫的牆 Drawn walls</option>
               </select>
             </div>
             <div class="field">
@@ -139,8 +165,9 @@
 
         <h3>這些數字怎麼來的 <span lang="en">Assumptions</span></h3>
         <ul>
-          <li>二維模型：等於道路與牆沿路無限長。車道離設施 5 m、設施離外牆 10 m，都是示範用的假設，不代表任何實際路段。</li>
+          <li>二維模型：等於道路與牆沿路無限長。車道離設施 5 m（自己畫的牆除外）、離外牆 15 m，都是示範用的假設，不代表任何實際路段。</li>
           <li>高架情境：橋面離地 7 m、護欄高 1 m 是假設；橋下道路的聲音沒有算。</li>
+          <li>自己畫的牆最多 3 段，都是直立、厚 0.2 m；離聲源至少 1 m、離接收點 2 m、兩段之間至少空 0.5 m，再近算不準。</li>
           <li>超過 20 dB 的降幅偏樂觀：沒有算穿過牆的聲音、風與散射，道路也不會無限長。</li>
           <li>同樣車流量下降速，路上同時的車會變多；大車多時低頻可能反而變大。沒有算機車。</li>
           <li>樹與綠籬照 ISO 9613-2 的枝葉衰減算，幾乎不擋聲音；樹幹與鬆軟土壤沒有算。</li>

@@ -9,7 +9,7 @@ use sbl_core::scenario::{
     pulse_sim, random_sim, spreading_shot,
 };
 use sbl_core::shot::Shot;
-use sbl_core::street::{Road, Shape, Site, Street};
+use sbl_core::street::{Road, Shape, Site, Street, Wall};
 use sbl_core::traffic::{A_WEIGHT, emission, propulsion_share};
 use sbl_core::{C, CFL, Error};
 use std::cell::RefCell;
@@ -88,7 +88,11 @@ pub extern "C" fn sbl_load_street(
     let Some(&shape) = Shape::ALL.get(shape as usize) else {
         return load(Err(Error::OutOfRange));
     };
-    let street = Street {
+    load(street(shape, height, absorptive, road, elevated).shot(dx))
+}
+
+fn street(shape: Shape, height: f64, absorptive: u32, road: u32, elevated: u32) -> Street {
+    Street {
         shape,
         height,
         absorptive: absorptive != 0,
@@ -98,8 +102,27 @@ pub extern "C" fn sbl_load_street(
         } else {
             Site::Elevated
         },
-    };
-    load(street.shot(dx))
+    }
+}
+
+/// 自己畫的直立牆，最多三段。at 是靠建築那一面離聲源多遠、h 是高度，單位 0.1 m；h = 0 表示沒有這一段。
+/// 其他參數和 `sbl_load_street` 相同。成功回 1。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_load_walls(
+    at1: u32,
+    h1: u32,
+    at2: u32,
+    h2: u32,
+    at3: u32,
+    h3: u32,
+    absorptive: u32,
+    road: u32,
+    elevated: u32,
+    dx: f64,
+) -> u32 {
+    let walls = [(at1, h1), (at2, h2), (at3, h3)]
+        .map(|(at, height)| (height > 0).then_some(Wall { at, height }));
+    load(street(Shape::Walls(walls), 0.0, absorptive, road, elevated).shot(dx))
 }
 
 /// 場景的數字。0 nx、1 ny、2 步數、3 接收點數、4 dt、5 dx、6 與 7 是速度與聲壓的更新係數。

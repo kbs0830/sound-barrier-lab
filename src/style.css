@@ -84,7 +84,7 @@ td {
 
 select,
 button,
-input[type="text"] {
+input:is([type="text"], [type="number"]) {
   box-sizing: border-box;
   font: inherit;
   max-width: 100%;
@@ -227,16 +227,151 @@ button[aria-pressed="true"],
   }
 }
 
-canvas,
 progress {
   display: block;
+  width: 100%;
+}
+
+/* 剖面圖不分深淺色：波形的底色固定是淺的，外框與圓點跟著固定 */
+#section {
+  position: relative;
+  outline: 1px solid GrayText;
+  background: #fafafa;
+  cursor: crosshair;
+}
+
+#section canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+
+#section .stale {
+  visibility: hidden;
+}
+
+#outline {
+  display: block;
+  position: relative;
   width: 100%;
   height: auto;
 }
 
-canvas {
-  border: 1px solid GrayText;
+#outline path,
+#outline circle {
+  vector-effect: non-scaling-stroke;
+}
+
+#outline .solid {
+  fill: #595959;
+}
+
+#outline .wall {
+  fill: #595959;
+  stroke: #1a1a1a;
+  stroke-width: 1px;
+}
+
+#outline .moving {
+  fill: #fff;
+  stroke: #1a1a1a;
+  stroke-width: 2px;
+  stroke-dasharray: 5 3;
+}
+
+#outline .source {
+  fill: #b3401a;
+  stroke: #fff;
+}
+
+#outline .ear {
+  fill: #fff;
+  stroke: #1a1a1a;
+  stroke-width: 1.5px;
+}
+
+#outline .chosen {
+  fill: #1f5fa8;
+}
+
+/* 圓點只有 1.25rem，按得到的範圍是 2.75rem。只有這裡不讓瀏覽器捲動，畫面其他地方照常捲 */
+.handle {
+  position: absolute;
   box-sizing: border-box;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: -1.375rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: move;
+  touch-action: none;
+}
+
+.handle::before {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: auto;
+  border: 0.2rem solid #1a1a1a;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.handle.active {
+  z-index: 1;
+}
+
+.handle.active::before {
+  background: #1f5fa8;
+}
+
+.handle:focus-visible {
+  z-index: 1;
+  outline: 0.2rem solid #1a1a1a;
+  outline-offset: -0.4rem;
+}
+
+#wall-readout {
+  min-height: 1.6em;
+  margin: 0.5rem 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#wall-readout.blocked {
+  color: var(--louder);
+}
+
+.hint {
+  margin: 0.25rem 0;
+}
+
+#wall-rows fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.25rem 0.75rem;
+  padding: 0.5rem 0;
+}
+
+#wall-rows label {
+  flex: 1 1 7rem;
+  margin: 0;
+  padding: 0;
+}
+
+#wall-rows input {
+  display: block;
+  width: 100%;
+}
+
+button[aria-disabled="true"] {
+  border-style: dashed;
+  cursor: default;
 }
 
 [hidden] {
@@ -260,6 +395,13 @@ progress {
   th,
   td {
     border-color: CanvasText;
+  }
+
+  /* 剖面圖的顏色有意義，而且底色固定是淺的，不跟著系統換 */
+  #section,
+  .handle,
+  .handle::before {
+    forced-color-adjust: none;
   }
 
   .bar,

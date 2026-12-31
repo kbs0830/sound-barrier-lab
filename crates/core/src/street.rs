@@ -46,6 +46,42 @@ const BERM_UNDER_ARC: f64 = 1.5;
 const CROWN_WIDTH: f64 = 3.0;
 const CROWN_BASE: f64 = 2.0;
 
+/// 自己畫的牆最多幾段。
+pub const MAX_WALLS: usize = 3;
+/// 自己畫的牆：靠建築那一面離聲源多遠（0.1 m 為單位）。下限讓牆面離聲源至少 1 m，上限離接收點 2 m，再近粗格距會差超過 1.2 dB。
+pub const WALL_AT: (u32, u32) = (12, 120);
+/// 高架時牆只能立在橋面上，橋面到 x = 0 為止。
+pub const WALL_AT_ELEVATED: (u32, u32) = (12, 50);
+/// 自己畫的牆高度範圍（0.1 m 為單位），和固定位置的直立牆相同。
+pub const WALL_HEIGHT: (u32, u32) = (5, 60);
+/// 兩段牆的位置至少差多少（0.1 m 為單位）：牆厚 0.2 m，中間的空隙至少 0.5 m。
+pub const WALL_SPACING: u32 = 7;
+
+/// 自己畫的一段直立牆，厚 0.2 m。單位是 0.1 m：1/70 m 與 1/40 m 兩種格距都剛好是整數格，不會被四捨五入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wall {
+    /// 靠建築那一面離聲源的水平距離
+    pub at: u32,
+    pub height: u32,
+}
+
+pub type Walls = [Option<Wall>; MAX_WALLS];
+
+/// 每段都在範圍內、彼此不會太近，而且至少有一段。
+pub fn walls_fit(walls: &Walls, site: Site) -> bool {
+    let (near, far) = match site {
+        Site::Ground => WALL_AT,
+        Site::Elevated => WALL_AT_ELEVATED,
+    };
+    let list = || walls.iter().flatten().enumerate();
+    list().count() > 0
+        && list().all(|(i, w)| {
+            (near..=far).contains(&w.at)
+                && (WALL_HEIGHT.0..=WALL_HEIGHT.1).contains(&w.height)
+                && list().all(|(j, other)| i == j || w.at.abs_diff(other.at) >= WALL_SPACING)
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     None,
@@ -60,6 +96,8 @@ pub enum Shape {
     BermArc,
     /// 一排樹的樹冠
     Trees,
+    /// 自己畫的直立牆；`Street::height` 不看
+    Walls(Walls),
 }
 
 /// 車道在地面，還是在高架橋面。
@@ -70,6 +108,7 @@ pub enum Site {
 }
 
 impl Shape {
+    /// 固定的設施種類（不含自己畫的牆）。
     pub const ALL: [Shape; 9] = [
         Shape::None,
         Shape::Vertical,
@@ -85,7 +124,7 @@ impl Shape {
     /// 可用的高度範圍（m）。土堤與綠籬只做低矮的。
     pub fn heights(self) -> (f64, f64) {
         match self {
-            Shape::None => (0.0, 0.0),
+            Shape::None | Shape::Walls(_) => (0.0, 0.0),
             Shape::Vertical => (0.5, 6.0),
             Shape::TTop | Shape::YTop => (1.5, 6.0),
             Shape::Arc => (2.0, 6.0),
@@ -198,6 +237,23 @@ impl Street {
                 _ => road,
             };
         }
+        if let Shape::Walls(walls) = &self.shape {
+            return walls
+                .iter()
+                .flatten()
+                .find_map(|w| {
+                    let from_face = x - (SOURCE.0 + f64::from(w.at) / 10.0);
+                    let inside =
+                        from_face < 0.0 && from_face > -THICKNESS && y < f64::from(w.height) / 10.0;
+                    let road_side = from_face < -THICKNESS / 2.0;
+                    inside.then_some(if self.absorptive && road_side {
+                        ABSORBER
+                    } else {
+                        HARD
+                    })
+                })
+                .unwrap_or(0);
+        }
         let h = self.height;
         if self.shape == Shape::None || y > h {
             return 0;
@@ -214,7 +270,6 @@ impl Street {
         // 從牆的中線算起的水平距離
         let from_axis = (x + THICKNESS / 2.0).abs();
         match self.shape {
-            Shape::None => 0,
             Shape::Vertical if stem => face(road_side),
             Shape::TTop if y > h - THICKNESS && from_axis < CAP_REACH => HARD,
             Shape::TTop if stem => face(road_side),
@@ -262,7 +317,11 @@ impl Street {
 
     pub fn shot_with_path(&self, dx: f64, path: f64) -> Result<Shot, Error> {
         let (low, high) = self.shape.heights();
-        let height_ok = self.shape == Shape::None || (self.height >= low && self.height <= high);
+        let height_ok = match &self.shape {
+            Shape::None => true,
+            Shape::Walls(walls) => walls_fit(walls, self.site),
+            _ => self.height >= low && self.height <= high,
+        };
         if !(height_ok && self.shape.fits(self.site) && (1.0 / 80.0..=0.1).contains(&dx)) {
             return Err(Error::OutOfRange);
         }

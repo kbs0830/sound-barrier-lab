@@ -19,7 +19,8 @@
 
 - 做完：CPU 版 2D FDTD 的物理驗證（[issue 1](https://github.com/kbs0830/sound-barrier-lab/issues/1)）；WebGPU 求解器、隔音設施與路面介質、車流頻譜、各樓層頻帶衰減（[issue 2](https://github.com/kbs0830/sound-barrier-lab/issues/2)）。沒有 WebGPU 時退回 WASM 低解析度版。
 - 做完：四個情境（降速、高架旁 T 型牆、土堤＋弧形牆、一排樹）的 A／B 比較、各樓層降幅、戴耳機試聽、分享網址與結果圖卡（[issue 3](https://github.com/kbs0830/sound-barrier-lab/issues/3)）。試聽是相對衰減的模擬，不是校正過的分貝計，也還沒有請真人做過聽感測試。
-- 還沒做：在畫面上直接畫牆、十樓、鐵道聲、雙耳（方向感）試聽。
+- 做完：在剖面圖上直接改牆。拖圓點改高度與位置、點空白處加一段（最多 3 段直立牆），也可以用方向鍵或數字欄位；A、B 方案都能改，可以復原。土堤、T 型頂這些設施只能改高度，位置固定。
+- 還沒做：十樓、鐵道聲、雙耳（方向感）試聽；手機實機、Safari、Firefox 沒有測。
 - 驗證數字、係數出處、哪些是假設、量到的幀率：[docs/PHYSICS.md](docs/PHYSICS.md)。
 
 ## 怎麼跑
@@ -41,6 +42,7 @@ cargo test --workspace
 cargo run --release -p sbl-bench   # 重跑門檻與附表，寫出 docs/data/phase0.json
 cargo run --release -p sbl-bench --bin street   # 街道剖面的附表，約 10 分鐘
 cargo run --release -p sbl-bench --bin listen   # 四個情境，寫出 docs/data/listen.json，約 8 分鐘
+cargo run --release -p sbl-bench --bin walls    # 自己畫的牆能放多近的附表，約 6 分鐘
 pnpm build:wasm                    # 重編 public/sbl.wasm
 ```
 

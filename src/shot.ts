@@ -1,16 +1,21 @@
+import { tenths, type Wall } from "./walls.ts";
+
 // 包一層 sbl.wasm 的「目前這一次模擬」：載入場景、讀寫緩衝區、在 CPU 上跑。
 
 const BUFFERS = { p: 0, vx: 1, vy: 2, traces: 3, cells: 4, table: 5, probes: 6, wave: 7 } as const;
 const INFO = { nx: 0, ny: 1, steps: 2, receivers: 3, dt: 4, dx: 5, cv: 6, cp: 7 } as const;
 
-/** 順序和 crates/core/src/street.rs 的 Shape::ALL 相同 */
+/** 固定的設施種類。順序和 crates/core/src/street.rs 的 Shape::ALL 相同 */
 export const SHAPES = ["none", "vertical", "t-top", "y-top", "arc", "berm", "hedge", "berm-arc", "trees"] as const;
-export type Shape = (typeof SHAPES)[number];
+/** walls 是自己畫的牆，不在編號裡 */
+export type Shape = (typeof SHAPES)[number] | "walls";
 
 export interface Street {
   shape: Shape;
-  /** 設施頂端高度（m） */
+  /** 設施頂端高度（m）；自己畫的牆不看 */
   height: number;
+  /** shape 是 walls 時才有 */
+  walls?: readonly Wall[];
   /** 牆面向道路那一側是否吸音 */
   absorptive: boolean;
   road: "dense" | "porous";
@@ -27,6 +32,7 @@ const NAMES = [
   "sbl_load_screen",
   "sbl_load_gate",
   "sbl_load_street",
+  "sbl_load_walls",
   "sbl_info",
   "sbl_ptr",
   "sbl_len",
@@ -79,17 +85,12 @@ export class Engine {
     return this.loaded(this.fn.sbl_load_gate(kind));
   }
 
-  loadStreet({ shape, height, absorptive, road, site }: Street, dx: number): ShotInfo {
-    return this.loaded(
-      this.fn.sbl_load_street(
-        SHAPES.indexOf(shape),
-        height,
-        absorptive ? 1 : 0,
-        road === "porous" ? 1 : 0,
-        site === "elevated" ? 1 : 0,
-        dx,
-      ),
-    );
+  loadStreet({ shape, height, walls, absorptive, road, site }: Street, dx: number): ShotInfo {
+    const rest = [absorptive ? 1 : 0, road === "porous" ? 1 : 0, site === "elevated" ? 1 : 0, dx];
+    if (shape !== "walls") return this.loaded(this.fn.sbl_load_street(SHAPES.indexOf(shape), height, ...rest));
+    if (!walls || walls.length > 3) throw new RangeError("場景參數超出範圍");
+    const list = [0, 1, 2].flatMap((i) => (walls[i] ? [tenths(walls[i].at), tenths(walls[i].height)] : [0, 0]));
+    return this.loaded(this.fn.sbl_load_walls(...list, ...rest));
   }
 
   private loaded(ok: number): ShotInfo {

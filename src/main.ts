@@ -8,15 +8,18 @@ import {
   decodeSetup,
   encodeSetup,
   reduction,
+  plansOf,
   scenarioOf,
   SCENARIOS,
   streetOf,
   voiceOf,
   type Plan,
   type Results,
+  type Scenario,
   type Setup,
   type Side,
 } from "./scenarios.ts";
+import { SectionEditor } from "./section.ts";
 import { Engine, SHAPES, type Shape, type Street } from "./shot.ts";
 import {
   BANDS,
@@ -25,11 +28,13 @@ import {
   FLOOR_HEIGHTS,
   HEIGHT_RANGE,
   runStreet,
+  SECTION,
   showStill,
   whenVisible,
   type Attenuation,
   type Transfers,
 } from "./street.ts";
+import { wallsFit, withWalls } from "./walls.ts";
 
 const find = <T extends Element>(selector: string) => document.querySelector<T>(selector);
 
@@ -177,16 +182,23 @@ const SHAPE_NAMES: Record<Shape, string> = {
   hedge: "綠籬",
   "berm-arc": "土堤＋弧形牆",
   trees: "一排樹",
+  walls: "自己畫的牆",
 };
 
-const describe = ({ shape, height, absorptive, road, kmh, heavy }: Plan) =>
+const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan) =>
   [
-    shape === "none" ? SHAPE_NAMES[shape] : `${SHAPE_NAMES[shape]} ${height} m`,
+    walls
+      ? `${SHAPE_NAMES[shape]}（${walls.map((wall) => `離聲源 ${wall.at} m 高 ${wall.height} m`).join("；")}）`
+      : shape === "none"
+        ? SHAPE_NAMES[shape]
+        : `${SHAPE_NAMES[shape]} ${height} m`,
     ...(absorptive ? ["牆面吸音"] : []),
     ...(road === "porous" ? ["多孔隙鋪面"] : []),
     `${kmh} km/h`,
     `大車 ${Math.round(heavy * 100)}%`,
   ].join("、");
+
+const hasDrawnWalls = ({ a, b }: Setup) => Boolean(a.walls ?? b.walls);
 
 const FLOOR_NAMES = ["一樓", "二樓", "三樓", "四樓", "五樓"];
 const SIDE_NAMES: Record<Side, string> = { a: "A 改造前", b: "B 改造後" };
@@ -197,13 +209,18 @@ const tidy = (plan: Plan): Plan => (plan.shape === "none" ? { ...plan, height: 0
 function readForm(): Setup {
   const data = new FormData(streetForm);
   const site = data.get("site") === "elevated" ? "elevated" : "ground";
-  const chosen = SHAPES.find((name) => name === data.get("shape")) ?? "none";
-  // 換成高架時，橋面上放不了的設施拿掉
-  const allowed = (plan: Plan): Plan => tidy(fits(plan.shape, site) ? plan : { ...plan, shape: "none" });
+  const chosen = SHAPES.find((name) => name === field("shape").value) ?? "none";
+  // 換成高架時，橋面上放不了的設施與牆拿掉
+  const allowed = (plan: Plan): Plan => {
+    if (plan.walls) return withWalls(plan, plan.walls.filter((wall) => wallsFit([wall], site)));
+    return tidy(fits(plan.shape, site) ? plan : { ...plan, shape: "none" });
+  };
   const [low, high] = HEIGHT_RANGE[chosen];
+  const { walls } = setup[setup.side];
   const plan: Plan = {
-    shape: chosen,
-    height: Math.min(high, Math.max(low, Number(field("wall").value))),
+    ...(field("shape").value === "walls" && walls
+      ? { shape: "walls", height: 0, walls }
+      : { shape: chosen, height: Math.min(high, Math.max(low, Number(field("wall").value))) }),
     absorptive: field("absorptive").checked,
     road: data.get("road") === "porous" ? "porous" : "dense",
     kmh: Number(data.get("speed")),
@@ -225,13 +242,14 @@ function syncControls(): void {
   const shape = field("shape").value as Shape;
   const [low, high] = HEIGHT_RANGE[shape];
   const wall = field("wall");
-  if (shape !== "none") {
+  if (shape !== "none" && shape !== "walls") {
     wall.min = String(low);
     wall.max = String(high);
   }
-  wall.disabled = shape === "none";
+  const free = shape === "none" || shape === "walls";
+  wall.disabled = free;
   field("absorptive").disabled = ["none", "berm", "hedge", "trees"].includes(shape);
-  setText("#wall-value", shape === "none" ? "—" : `${Number(wall.value).toFixed(1)} m`);
+  setText("#wall-value", free ? "—" : `${Number(wall.value).toFixed(1)} m`);
   setText("#heavy-value", `${field("heavy").value}%`);
 }
 
@@ -240,10 +258,12 @@ function writeForm(): void {
   field("site").value = setup.site;
   field("shape").value = plan.shape;
   for (const option of streetForm.querySelectorAll<HTMLOptionElement>("#shape option")) {
-    option.disabled = !fits(option.value as Shape, setup.site);
+    // 自己畫的牆只能從畫面上改，不能從選單選
+    option.disabled = option.value === "walls" || !fits(option.value as Shape, setup.site);
+    if (option.value === "walls") option.hidden = plan.shape !== "walls";
   }
   syncControls();
-  if (plan.shape !== "none") field("wall").value = String(plan.height);
+  if (HEIGHT_RANGE[plan.shape][1] > 0) field("wall").value = String(plan.height);
   field("speed").value = String(plan.kmh);
   field("heavy").value = String(Math.round(plan.heavy * 100));
   field("road").value = plan.road;
@@ -322,7 +342,12 @@ function render(): void {
   }
   setText("#plan-a", describe(setup.a));
   setText("#plan-b", describe(setup.b));
+  find<HTMLElement>("#wall-error")!.hidden = !hasDrawnWalls(setup);
   setText("#editing", SIDE_NAMES[setup.side]);
+  fitCanvas();
+  editor.show(setup);
+  find("#undo")!.setAttribute("aria-disabled", String(past.length === 0));
+  find("#reset")!.setAttribute("aria-disabled", String(scenario === home));
   const rows = engine && results ? reduction(engine, setup, results) : null;
   showFloors(rows);
   showBands(rows);
@@ -334,8 +359,30 @@ function render(): void {
   renderSound(rows);
 }
 
-function apply(next: Setup): void {
+/** 改過的設定，最近的在最後面。只記方案的改變，換樓層、切 A/B 不算。 */
+const past: Setup[] = [];
+const PAST_LIMIT = 50;
+/** 「回到情境預設」要回到哪裡：最近一次用的情境；自訂網址就看道路位置 */
+let home: Scenario = scenarioOf(setup) ?? SCENARIOS.find((s) => s.setup.site === setup.site)!;
+
+const editor = new SectionEditor(
+  {
+    section: find<HTMLElement>("#section")!,
+    svg: find<SVGSVGElement>("#outline")!,
+    readout: find<HTMLElement>("#wall-readout")!,
+    add: find<HTMLButtonElement>("#add-wall")!,
+    rows: find<HTMLElement>("#wall-rows")!,
+  },
+  (plan) => apply({ ...setup, [setup.side]: plan }),
+);
+
+function apply(next: Setup, remember = true): void {
+  if (remember && plansOf(next) !== plansOf(setup)) {
+    past.push(setup);
+    if (past.length > PAST_LIMIT) past.shift();
+  }
   setup = next;
+  home = scenarioOf(setup) ?? home;
   history.replaceState(null, "", `?${encodeSetup(setup)}`);
   setText("#share-status", "");
   writeForm();
@@ -390,7 +437,7 @@ function updateStreet(): void {
         status.textContent = `模擬 ${SIDE_NAMES[side]}…… / Simulating ${side.toUpperCase()}…`;
         bar.hidden = false;
         const watched = solver !== null && side === setup.side;
-        if (watched) fitCanvas(running, street);
+        if (watched) find<HTMLElement>("#wave")!.classList.remove("stale");
         pictured = "";
         const transfers = await run(street, watched && !calm.matches);
         if (!transfers) return false;
@@ -398,7 +445,8 @@ function updateStreet(): void {
       }
       const seen = streetOf(setup, setup.side);
       if (solver && pictured !== keyOf(seen)) {
-        fitCanvas(running, seen);
+        find<HTMLElement>("#wave")!.classList.remove("stale");
+        solver.load(running, running.loadStreet(seen, DX_GPU));
         showStill(running, solver);
         pictured = keyOf(seen);
       }
@@ -423,13 +471,14 @@ function updateStreet(): void {
   });
 }
 
-/** 載入場景，並讓畫布的長寬比跟著剖面走（高架比較高）。 */
-function fitCanvas(running: Engine, street: Street): void {
+/** 畫布的長寬比跟著剖面走（高架比較高），外框才對得準。 */
+function fitCanvas(): void {
   const canvas = find<HTMLCanvasElement>("#wave")!;
-  const info = running.loadStreet(street, DX_GPU);
-  solver?.load(running, info);
-  const height = Math.round((canvas.width * info.ny) / info.nx);
-  if (canvas.height !== height) canvas.height = height;
+  const height = Math.round((canvas.width * SECTION.height[setup.site]) / SECTION.width);
+  if (canvas.height === height) return;
+  canvas.height = height;
+  // 換大小會清成黑色，先藏起來，等下一次畫波再顯示
+  canvas.classList.add("stale");
 }
 
 // ── 試聽 ────────────────────────────────────────
@@ -488,7 +537,10 @@ find("#scenarios")?.append(
   ...SCENARIOS.map(({ id, zh, en }) => {
     const button = Object.assign(document.createElement("button"), { type: "button", value: id, textContent: zh });
     button.append(Object.assign(document.createElement("span"), { lang: "en", textContent: en }));
-    button.addEventListener("click", () => apply(SCENARIOS.find((s) => s.id === id)!.setup));
+    button.addEventListener("click", () => {
+      home = SCENARIOS.find((s) => s.id === id)!;
+      apply(home.setup);
+    });
     return button;
   }),
 );
@@ -500,6 +552,14 @@ find("#floors")?.addEventListener("change", (event) => {
 });
 streetForm.addEventListener("input", syncControls);
 streetForm.addEventListener("change", () => apply(readForm()));
+
+find("#undo")?.addEventListener("click", () => {
+  const last = past.pop();
+  if (last) apply({ ...last, floor: Math.min(setup.floor, FLOOR_HEIGHTS[last.site].length - 1) }, false);
+});
+find("#reset")?.addEventListener("click", () => {
+  if (scenarioOf(setup) !== home) apply({ ...home.setup, side: setup.side });
+});
 
 find("#copy")?.addEventListener("click", async () => {
   const link = find<HTMLInputElement>("#link")!;
@@ -519,7 +579,7 @@ find("#save-card")?.addEventListener("click", async () => {
     .map(({ total }, floor) => ({ label: `${FLOOR_NAMES[floor]} ${FLOOR_HEIGHTS[setup.site][floor]} m`, value: total }))
     .toReversed();
   const title = scenario ? `${scenario.zh} · ${scenario.en}` : "自訂方案 · Custom plans";
-  drawCard(card, { title, before: describe(setup.a), after: describe(setup.b) }, bars);
+  drawCard(card, { title, before: describe(setup.a), after: describe(setup.b), drawn: hasDrawnWalls(setup) }, bars);
   await downloadCard(card, `sound-barrier-${scenario?.id ?? "custom"}.png`);
 });
 
