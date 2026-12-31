@@ -118,7 +118,10 @@ fn cfl_above_limit_is_an_error() {
         edges: Edges::ABSORBING,
         pml_cells: PML_CELLS,
     };
-    assert_eq!(Sim::new(cfg(CFL_LIMIT * 1.001)).err(), Some(Error::Cfl));
-    assert_eq!(Sim::new(cfg(f64::NAN)).err(), Some(Error::Cfl));
-    assert!(Sim::new(cfg(CFL_LIMIT)).is_ok());
+    assert_eq!(
+        Sim::<f32>::new(cfg(CFL_LIMIT * 1.001)).err(),
+        Some(Error::Cfl)
+    );
+    assert_eq!(Sim::<f32>::new(cfg(f64::NAN)).err(), Some(Error::Cfl));
+    assert!(Sim::<f32>::new(cfg(CFL_LIMIT)).is_ok());
 }

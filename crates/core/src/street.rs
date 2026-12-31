@@ -1,0 +1,221 @@
+//! 街道剖面：一條車道（線聲源）、一道隔音設施、一面建築外牆、三個樓層的接收點。
+//! 尺寸都是示範用的假設，列在 docs/PHYSICS.md 第 6 節。
+
+use crate::fdtd::{Config, Edges, Medium, PML_CELLS, Sim};
+use crate::materials::{ABSORBER_ALPHA, Foliage, SIGMA_GRASS, SIGMA_HARD, Surface};
+use crate::shot::Shot;
+use crate::{C, CFL, Error};
+
+/// CNOSSOS-EU：等效聲源在路面上方 0.05 m。
+pub const SOURCE: (f64, f64) = (-5.0, 0.05);
+/// 建築外牆的位置。外牆當成無限高。
+pub const FACADE_X: f64 = 10.0;
+/// 外牆前 1 m，一、二、三樓窗戶高度。
+pub const RECEIVERS: [(f64, f64); 3] = [(9.0, 1.5), (9.0, 4.5), (9.0, 7.5)];
+/// 路面到這裡為止，再往右是一般硬鋪面。
+pub const KERB_X: f64 = -1.5;
+/// 牆體厚度。
+pub const THICKNESS: f64 = 0.2;
+/// 聲源子波的峰值頻率：涵蓋 125 到 2000 Hz 八度音程。
+pub const PEAK_HZ: f64 = 900.0;
+/// 錄多久（以聲音走的公尺數表示）。直立硬牆和外牆平行，聲音在中間來回很久，太短會高估一樓的衰減。
+pub const PATH: f64 = 270.0;
+/// 沒有設施時只有外牆一面反射，聲音很快就離開，不用錄那麼久。
+pub const PATH_OPEN: f64 = 90.0;
+
+const LEFT: f64 = -7.0;
+const TOP: f64 = 9.5;
+/// T、Y 型頂往兩邊各伸出多少。
+const CAP_REACH: f64 = 0.5;
+const ARC_RADIUS: f64 = 1.5;
+const HEDGE_WIDTH: f64 = 1.0;
+const BERM_TOP: f64 = 1.0;
+/// 土堤邊坡：高 1、寬 1.5。
+const BERM_SLOPE: f64 = 1.5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    None,
+    Vertical,
+    TTop,
+    YTop,
+    /// 往道路彎的四分之一圓
+    Arc,
+    Berm,
+    Hedge,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 7] = [
+        Shape::None,
+        Shape::Vertical,
+        Shape::TTop,
+        Shape::YTop,
+        Shape::Arc,
+        Shape::Berm,
+        Shape::Hedge,
+    ];
+
+    /// 可用的高度範圍（m）。土堤與綠籬只做低矮的。
+    pub fn heights(self) -> (f64, f64) {
+        match self {
+            Shape::None => (0.0, 0.0),
+            Shape::Vertical => (0.5, 6.0),
+            Shape::TTop | Shape::YTop => (1.5, 6.0),
+            Shape::Arc => (2.0, 6.0),
+            Shape::Berm => (0.5, 1.5),
+            Shape::Hedge => (0.5, 2.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Road {
+    /// 密級配瀝青
+    Dense,
+    /// 多孔隙瀝青
+    Porous,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Street {
+    pub shape: Shape,
+    /// 設施頂端高度；`Shape::None` 時不看。
+    pub height: f64,
+    /// 牆面向道路那一側是否吸音（土堤與綠籬不看）。
+    pub absorptive: bool,
+    pub road: Road,
+}
+
+impl Street {
+    /// 比較的基準：沒有設施、密級配瀝青。
+    pub const BASELINE: Street = Street {
+        shape: Shape::None,
+        height: 0.0,
+        absorptive: false,
+        road: Road::Dense,
+    };
+}
+
+const HARD: u8 = 1;
+const POROUS: u8 = 2;
+const ABSORBER: u8 = 3;
+const GRASS: u8 = 4;
+const LEAVES: u8 = 5;
+
+/// 編號順序和上面的常數一致。
+pub fn media(dt: f64, dx: f64) -> [Medium; 5] {
+    [
+        Surface::porous_ground(SIGMA_HARD).medium(dt, dx),
+        Surface::porous_asphalt().medium(dt, dx),
+        Surface::flat(ABSORBER_ALPHA).medium(dt, dx),
+        Surface::porous_ground(SIGMA_GRASS).medium(dt, dx),
+        Foliage::iso9613().medium(dt, dx),
+    ]
+}
+
+impl Street {
+    /// 這個位置是什麼介質；0 是空氣。設施靠建築那一面在 x = 0（土堤、綠籬以 x = 0 為中心）。
+    pub fn material(&self, x: f64, y: f64) -> u8 {
+        if y < 0.0 {
+            return match self.road {
+                Road::Porous if x < KERB_X => POROUS,
+                _ => HARD,
+            };
+        }
+        if x > FACADE_X {
+            return HARD;
+        }
+        let h = self.height;
+        if self.shape == Shape::None || y > h {
+            return 0;
+        }
+        let face = |road_side: bool| {
+            if self.absorptive && road_side {
+                ABSORBER
+            } else {
+                HARD
+            }
+        };
+        let stem = x > -THICKNESS && x < 0.0;
+        let road_side = x < -THICKNESS / 2.0;
+        // 從牆的中線算起的水平距離
+        let from_axis = (x + THICKNESS / 2.0).abs();
+        match self.shape {
+            Shape::None => 0,
+            Shape::Vertical if stem => face(road_side),
+            Shape::TTop if y > h - THICKNESS && from_axis < CAP_REACH => HARD,
+            Shape::TTop if stem => face(road_side),
+            Shape::YTop => {
+                // 45 度的兩支手臂：中線在高 h − CAP_REACH 分岔
+                let rise = y - (h - CAP_REACH);
+                if rise > 0.0 {
+                    let near =
+                        (from_axis - rise).abs() < THICKNESS * std::f64::consts::FRAC_1_SQRT_2;
+                    u8::from(near) * HARD
+                } else if stem {
+                    face(road_side)
+                } else {
+                    0
+                }
+            }
+            Shape::Arc => {
+                let spring_line = h - ARC_RADIUS;
+                if y < spring_line {
+                    return if stem { face(road_side) } else { 0 };
+                }
+                let r = (x + ARC_RADIUS).hypot(y - spring_line);
+                if x > -ARC_RADIUS && r < ARC_RADIUS && r > ARC_RADIUS - THICKNESS {
+                    face(r < ARC_RADIUS - THICKNESS / 2.0)
+                } else {
+                    0
+                }
+            }
+            Shape::Berm if x.abs() < BERM_TOP / 2.0 + BERM_SLOPE * (h - y) => GRASS,
+            Shape::Hedge if x.abs() < HEDGE_WIDTH / 2.0 => LEAVES,
+            _ => 0,
+        }
+    }
+
+    /// 建好模擬（還沒跑）。
+    pub fn shot(&self, dx: f64) -> Result<Shot, Error> {
+        let path = match self.shape {
+            Shape::None => PATH_OPEN,
+            _ => PATH,
+        };
+        self.shot_with_path(dx, path)
+    }
+
+    pub fn shot_with_path(&self, dx: f64, path: f64) -> Result<Shot, Error> {
+        let (low, high) = self.shape.heights();
+        let height_ok = self.shape == Shape::None || (self.height >= low && self.height <= high);
+        if !(height_ok && (1.0 / 80.0..=0.1).contains(&dx)) {
+            return Err(Error::OutOfRange);
+        }
+        let mut sim: Sim = Sim::new(Config {
+            dx,
+            x0: LEFT,
+            // 外牆表面後面留幾格實心
+            x1: FACADE_X + 4.0 * dx,
+            y0: -2.0 * dx,
+            y1: TOP,
+            cfl: CFL,
+            edges: Edges {
+                left: true,
+                right: false,
+                bottom: false,
+                top: true,
+            },
+            pml_cells: PML_CELLS,
+        })?;
+        let cells: Vec<u8> = (0..sim.nx * sim.ny)
+            .map(|k| {
+                let (x, y) = sim.center(k % sim.nx, k / sim.nx);
+                self.material(x, y)
+            })
+            .collect();
+        sim.set_media(&media(sim.dt, dx), &cells)?;
+        let steps = (path / C / sim.dt).ceil() as usize;
+        Shot::new(sim, SOURCE, &RECEIVERS, steps, PEAK_HZ)
+    }
+}

@@ -1,22 +1,15 @@
-// 載入 WASM、算一列結果；任何一步失敗都退到解析公式。
+// 算一列插入損失；任何一步失敗都退到解析公式。
 
 import { defaultGeometry, FREQS, maekawa, type Geometry } from "./analytic.ts";
 import { chooseBackend, type Choice } from "./backend.ts";
+import type { Engine } from "./shot.ts";
 
 export type Simulate = (geometry: Geometry, freq: number) => number;
 
-/** 載入失敗（網路、CSP、不支援的指令）回 null。 */
-export async function loadWasm(fetchBytes: () => Promise<BufferSource>): Promise<Simulate | null> {
-  try {
-    const { instance } = await WebAssembly.instantiate(await fetchBytes());
-    const fn = instance.exports["sbl_insertion_loss"];
-    if (typeof fn !== "function") return null;
-    return ({ height, source, receiver }, freq) =>
-      (fn as (...args: number[]) => number)(height, ...source, ...receiver, freq);
-  } catch {
-    return null;
-  }
-}
+export const simulateWith =
+  (engine: Engine): Simulate =>
+  ({ height, source, receiver }, freq) =>
+    engine.insertionLoss(height, ...source, ...receiver, freq);
 
 export interface Row {
   freq: number;
@@ -33,7 +26,7 @@ export interface Result {
 export function compute(
   height: number,
   simulate: Simulate | null,
-  env: { hasWebGpu: boolean },
+  env: { hasWebGpu: boolean; hasWebGpuSolver: boolean },
 ): Result {
   const geometry = defaultGeometry(height);
   let values: number[] | null = null;
@@ -46,7 +39,12 @@ export function compute(
     }
   }
   return {
-    choice: chooseBackend({ hasWebGpu: env.hasWebGpu, hasWasm: values !== null, hasWebGpuSolver: false }),
+    choice: chooseBackend({
+      hasWebGpu: env.hasWebGpu,
+      // 沒有模擬值就只剩公式，不管環境有什麼
+      hasWebGpuSolver: env.hasWebGpuSolver && values !== null,
+      hasWasm: values !== null,
+    }),
     rows: FREQS.map((freq, i) => ({
       freq,
       simulated: values?.[i] ?? null,

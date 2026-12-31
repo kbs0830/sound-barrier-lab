@@ -5,7 +5,7 @@ export type Route = "webgpu" | "wasm" | "analytic";
 export interface Capabilities {
   hasWebGpu: boolean;
   hasWasm: boolean;
-  /** WebGPU 求解器做好了沒。issue 1 還沒有。 */
+  /** 真的拿到裝置、著色器也編譯成功 */
   hasWebGpuSolver: boolean;
 }
 
@@ -18,9 +18,9 @@ export function chooseBackend({ hasWebGpu, hasWasm, hasWebGpuSolver }: Capabilit
   if (hasWebGpu && hasWebGpuSolver) {
     return { route: "webgpu", note: "用 WebGPU 模擬。" };
   }
-  const waiting = hasWebGpu ? "偵測到 WebGPU，但求解器在下一階段。" : "";
+  const waiting = hasWebGpu ? "瀏覽器有 WebGPU，但拿不到可用的顯示卡。" : "";
   if (hasWasm) {
-    return { route: "wasm", note: `${waiting}${hasWebGpu ? "先用" : "用"} WASM 做低解析度模擬。` };
+    return { route: "wasm", note: `${waiting}用 WASM 做低解析度模擬。` };
   }
   return { route: "analytic", note: `${waiting}這個瀏覽器無法使用 WASM，只顯示 Maekawa 公式估算。` };
 }

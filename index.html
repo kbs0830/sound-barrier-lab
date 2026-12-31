@@ -16,36 +16,123 @@
       <h1>隔音牆能擋掉多少聲音</h1>
       <p class="notice">這是相對衰減的模擬，不是噪音計量測。</p>
       <p lang="en">
-        Insertion loss of a noise barrier. This is a simulation of relative attenuation, not a calibrated
-        noise measurement. Model: 2D (line source), no ground, zero-thickness rigid wall, no air absorption.
+        How much traffic noise does a barrier block? This is a simulation of relative attenuation, not a
+        calibrated noise measurement.
       </p>
-      <p>聲源在牆前 5 m、高 0.5 m；接收點在牆後 5 m、高 1.5 m。二維模型（線聲源），沒有地面、沒有大氣吸收。</p>
-      <form id="controls">
-        <fieldset>
-          <legend>牆高 / Wall height</legend>
-          <label><input type="radio" name="height" value="3" checked /> 3 m</label>
-          <label><input type="radio" name="height" value="4" /> 4 m</label>
-          <label><input type="radio" name="height" value="5" /> 5 m</label>
-        </fieldset>
-      </form>
-      <p id="status" role="status">目前顯示的是預先算好的 Maekawa 公式估算值（牆高 3 m）。</p>
-      <table>
-        <caption id="caption">牆高 3 m 的插入損失</caption>
-        <thead>
-          <tr>
-            <th scope="col">頻率<br /><span lang="en">Frequency</span></th>
-            <th scope="col">模擬<br /><span lang="en">Simulation</span></th>
-            <th scope="col">公式<br /><span lang="en">Maekawa</span></th>
-          </tr>
-        </thead>
-        <tbody id="rows">
-          <tr><th scope="row">250 Hz</th><td>—</td><td>14.0 dB</td></tr>
-          <tr><th scope="row">500 Hz</th><td>—</td><td>16.8 dB</td></tr>
-          <tr><th scope="row">1000 Hz</th><td>—</td><td>19.6 dB</td></tr>
-          <tr><th scope="row">2000 Hz</th><td>—</td><td>22.6 dB</td></tr>
-        </tbody>
-      </table>
-      <p>模擬是低解析度版本，和理論精確解的差距見原始碼倉庫的 docs/PHYSICS.md。</p>
+
+      <section aria-labelledby="street-title">
+        <h2 id="street-title">街道剖面 <span lang="en">Street section</span></h2>
+        <p>
+          左邊是車道，中間是隔音設施（離車道 5 m），右邊是建築外牆（離設施 10 m）。數字是比「沒有設施、一般柏油、時速 50 km、大車
+          10%」少幾分貝；負數代表變大聲。
+        </p>
+        <p lang="en">
+          Road on the left, barrier 5 m away, facade 10 m behind it. Values are decibels below the reference: no
+          barrier, dense asphalt, 50 km/h, 10% heavy vehicles. Negative means louder.
+        </p>
+        <form id="street">
+          <div class="field">
+            <label for="shape">設施 <span lang="en">Barrier</span></label>
+            <select id="shape" name="shape">
+              <option value="none">沒有 None</option>
+              <option value="vertical" selected>直立牆 Vertical wall</option>
+              <option value="t-top">T 型頂 T-top</option>
+              <option value="y-top">Y 型頂 Y-top</option>
+              <option value="arc">弧形半罩 Curved</option>
+              <option value="berm">低矮土堤 Low earth berm</option>
+              <option value="hedge">綠籬 Hedge</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wall">高度 <span lang="en">Height</span></label>
+            <input id="wall" name="wall" type="range" min="0.5" max="6" step="0.5" value="3" />
+            <output id="wall-value" for="wall">3.0 m</output>
+          </div>
+          <div class="field">
+            <label for="speed">車速 <span lang="en">Speed</span></label>
+            <select id="speed" name="speed">
+              <option value="30">30 km/h</option>
+              <option value="50" selected>50 km/h</option>
+              <option value="70">70 km/h</option>
+              <option value="90">90 km/h</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="heavy">大車比例 <span lang="en">Heavy vehicles</span></label>
+            <input id="heavy" name="heavy" type="range" min="0" max="50" step="5" value="10" />
+            <output id="heavy-value" for="heavy">10%</output>
+          </div>
+          <fieldset>
+            <legend>路面 / Road surface</legend>
+            <label><input type="radio" name="road" value="dense" checked /> 一般柏油 Dense</label>
+            <label><input type="radio" name="road" value="porous" /> 多孔隙 Porous</label>
+          </fieldset>
+          <label><input id="absorptive" name="absorptive" type="checkbox" /> 牆面吸音 Absorptive face</label>
+        </form>
+        <canvas id="wave" width="1240" height="694" role="img" aria-label="聲波傳播動畫 / Sound wave animation" hidden></canvas>
+        <p id="street-status" role="status">需要 JavaScript 才能模擬。</p>
+        <progress id="street-progress" aria-label="模擬進度 / Progress" hidden></progress>
+        <table>
+          <caption>
+            比基準少幾 dB <span lang="en">Decibels below the reference</span>
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">頻帶<br /><span lang="en">Band</span></th>
+              <th scope="col">一樓<br />1.5 m</th>
+              <th scope="col">二樓<br />4.5 m</th>
+              <th scope="col">三樓<br />7.5 m</th>
+            </tr>
+          </thead>
+          <tbody id="street-rows">
+            <tr><th scope="row">dB(A)</th><td>—</td><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+        <ul>
+          <li>二維模型：等於道路與牆沿路無限長。尺寸是示範用的假設，不代表任何實際路段。</li>
+          <li>同樣車流量下降速，路上同時的車會變多；大車多時低頻可能反而變大。</li>
+          <li>1 m 厚的綠籬幾乎不擋聲音，這是依 ISO 9613-2 的數字算的，不是程式壞掉。</li>
+          <li>多孔隙鋪面只算吸音，沒有算輪胎噪音本身變小；吸音牆面的吸音係數 0.8 是假設值。</li>
+          <li lang="en">
+            2D model with assumed dimensions. A 1 m hedge blocks almost nothing (ISO 9613-2). Slower traffic at the
+            same flow means more vehicles on the road, so low bands can get louder. Sources: docs/PHYSICS.md.
+          </li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="check-title">
+        <h2 id="check-title">和公式對照 <span lang="en">Check against theory</span></h2>
+        <p lang="en">
+          Insertion loss of a noise barrier. Model: 2D (line source), no ground, zero-thickness rigid wall, no air absorption.
+        </p>
+        <p>聲源在牆前 5 m、高 0.5 m；接收點在牆後 5 m、高 1.5 m。二維模型（線聲源），沒有地面、沒有大氣吸收。</p>
+        <form id="controls">
+          <fieldset>
+            <legend>牆高 / Wall height</legend>
+            <label><input type="radio" name="height" value="3" checked /> 3 m</label>
+            <label><input type="radio" name="height" value="4" /> 4 m</label>
+            <label><input type="radio" name="height" value="5" /> 5 m</label>
+          </fieldset>
+        </form>
+        <p id="status" role="status">目前顯示的是預先算好的 Maekawa 公式估算值（牆高 3 m）。</p>
+        <table>
+          <caption id="caption">牆高 3 m 的插入損失</caption>
+          <thead>
+            <tr>
+              <th scope="col">頻率<br /><span lang="en">Frequency</span></th>
+              <th scope="col">模擬<br /><span lang="en">Simulation</span></th>
+              <th scope="col">公式<br /><span lang="en">Maekawa</span></th>
+            </tr>
+          </thead>
+          <tbody id="rows">
+            <tr><th scope="row">250 Hz</th><td>—</td><td>14.0 dB</td></tr>
+            <tr><th scope="row">500 Hz</th><td>—</td><td>16.8 dB</td></tr>
+            <tr><th scope="row">1000 Hz</th><td>—</td><td>19.6 dB</td></tr>
+            <tr><th scope="row">2000 Hz</th><td>—</td><td>22.6 dB</td></tr>
+          </tbody>
+        </table>
+        <p>WebGPU 用驗證過的格距；WASM 是低解析度版本。和理論精確解的差距見原始碼倉庫的 docs/PHYSICS.md。</p>
+      </section>
       <noscript><p>沒有 JavaScript 時只看得到上面牆高 3 m 的公式估算值。</p></noscript>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -1,6 +1,7 @@
 //! docs/PHYSICS.md 第 1 節的四組模擬（A、B、C、D）。測試、bench、WASM 共用同一份。
 
-use crate::fdtd::{Config, Edges, PML_CELLS, Sim, dft, ricker};
+use crate::fdtd::{Config, Edges, PML_CELLS, Real, Sim};
+use crate::shot::Shot;
 use crate::theory::{Geometry, exact_insertion_loss, maekawa};
 use crate::{C, CFL, Error};
 
@@ -41,35 +42,6 @@ pub struct GridInfo {
     pub steps: usize,
 }
 
-/// 從聲源發射脈衝，記錄各接收點。
-fn record(
-    sim: &mut Sim,
-    source: (f64, f64),
-    receivers: &[(f64, f64)],
-    steps: usize,
-    peak_hz: f64,
-) -> Result<Vec<Vec<f32>>, Error> {
-    let src = sim.probe(source.0, source.1)?;
-    let probes = receivers
-        .iter()
-        .map(|&(x, y)| sim.probe(x, y))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut traces = vec![Vec::with_capacity(steps); probes.len()];
-    for n in 0..steps {
-        sim.step();
-        sim.inject(&src, ricker(n as f64 * sim.dt, peak_hz) as f32);
-        for (trace, probe) in traces.iter_mut().zip(&probes) {
-            trace.push(sim.sample(probe));
-        }
-    }
-    Ok(traces)
-}
-
-fn level(trace: &[f32], dt: f64, freq: f64) -> f64 {
-    let (re, im) = dft(trace, dt, freq);
-    10.0 * (re * re + im * im).log10()
-}
-
 /// 隔音牆模擬的設定。
 #[derive(Debug, Clone, Copy)]
 pub struct BarrierSetup {
@@ -94,20 +66,8 @@ impl BarrierSetup {
     }
 }
 
-/// 有牆與沒牆各跑一次後的接收紀錄。
-pub struct BarrierRun {
-    pub grid: GridInfo,
-    free: Vec<f32>,
-    screened: Vec<f32>,
-}
-
-impl BarrierRun {
-    pub fn insertion_loss(&self, freq: f64) -> f64 {
-        level(&self.free, self.grid.dt, freq) - level(&self.screened, self.grid.dt, freq)
-    }
-}
-
-pub fn run_barrier(s: BarrierSetup) -> Result<BarrierRun, Error> {
+/// 建一次隔音牆模擬（還沒跑）。wall = false 就是沒有牆的對照。
+pub fn barrier_shot<T: Real>(s: BarrierSetup, wall: bool) -> Result<Shot<T>, Error> {
     let g = s.geometry;
     // 障礙、聲源、接收點離 CPML 內緣至少 1 m。左、下邊界對齊格線，牆才會正好落在 x = 0。
     let snap = |v: f64| (v / s.dx + 1e-9).floor() * s.dx;
@@ -131,27 +91,47 @@ pub fn run_barrier(s: BarrierSetup) -> Result<BarrierRun, Error> {
     let dt = CFL * s.dx / C;
     let path = g.top_path().max(g.direct_distance()) + s.extra_path;
     let steps = (path / C / dt).ceil() as usize;
-    let run = |wall: bool| -> Result<(Vec<f32>, GridInfo), Error> {
-        let mut sim = Sim::new(cfg)?;
-        if wall {
-            sim.add_wall(0.0, f64::NEG_INFINITY, g.height);
-        }
-        let grid = GridInfo {
-            dx: s.dx,
-            dt: sim.dt,
-            nx: sim.nx,
-            ny: sim.ny,
-            steps,
-        };
-        let mut traces = record(&mut sim, g.source, &[g.receiver], steps, s.peak_hz)?;
-        Ok((traces.remove(0), grid))
+    let mut sim = Sim::new(cfg)?;
+    if wall {
+        sim.add_wall(0.0, f64::NEG_INFINITY, g.height);
+    }
+    Shot::new(sim, g.source, &[g.receiver], steps, s.peak_hz)
+}
+
+fn grid_info<T: Real>(shot: &Shot<T>) -> GridInfo {
+    GridInfo {
+        dx: shot.sim.dx,
+        dt: shot.sim.dt,
+        nx: shot.sim.nx,
+        ny: shot.sim.ny,
+        steps: shot.steps(),
+    }
+}
+
+/// 有牆與沒牆各跑一次後的接收紀錄。
+pub struct BarrierRun {
+    pub grid: GridInfo,
+    free: Shot,
+    screened: Shot,
+}
+
+impl BarrierRun {
+    pub fn insertion_loss(&self, freq: f64) -> f64 {
+        self.free.level(0, freq) - self.screened.level(0, freq)
+    }
+}
+
+pub fn run_barrier(s: BarrierSetup) -> Result<BarrierRun, Error> {
+    let run = |wall: bool| -> Result<Shot, Error> {
+        let mut shot = barrier_shot(s, wall)?;
+        shot.advance(usize::MAX);
+        Ok(shot)
     };
-    let (free, grid) = run(false)?;
-    let (screened, _) = run(true)?;
+    let free = run(false)?;
     Ok(BarrierRun {
-        grid,
+        grid: grid_info(&free),
         free,
-        screened,
+        screened: run(true)?,
     })
 }
 
@@ -208,12 +188,10 @@ pub fn gate_a(dx: f64) -> Result<GateA, Error> {
     reflection_error(dx, Edges::ABSORBING)
 }
 
-/// 同一套量法，外框邊界可指定。傳剛性邊界是反向對照：量得到回音，才能相信 A 的數字。
-pub fn reflection_error(dx: f64, edges: Edges) -> Result<GateA, Error> {
-    let (half, time, sigma) = (2.0_f64, 0.030, 0.08_f64);
-    // 參考場每邊多留 c·t/2 以上
-    let margin = (C * time / 2.0 + 0.5).ceil();
-    let config = |half: f64, edges: Edges, pml_cells: usize| Config {
+/// A 的初始場：中央一個高斯脈衝。half 是半邊長（m）。
+pub fn pulse_sim(dx: f64, half: f64, edges: Edges) -> Result<Sim, Error> {
+    let sigma = 0.08_f64;
+    let mut sim: Sim = Sim::new(Config {
         dx,
         x0: -half,
         x1: half,
@@ -221,22 +199,34 @@ pub fn reflection_error(dx: f64, edges: Edges) -> Result<GateA, Error> {
         y1: half,
         cfl: CFL,
         edges,
-        pml_cells,
-    };
-    let mut open = Sim::new(config(half, edges, PML_CELLS))?;
-    let mut reference = Sim::new(config(half + margin, Edges::RIGID, PML_CELLS))?;
-    for sim in [&mut open, &mut reference] {
-        for j in 0..sim.ny {
-            for i in 0..sim.nx {
-                let (x, y) = sim.center(i, j);
-                sim.p[j * sim.nx + i] = (-(x * x + y * y) / (2.0 * sigma * sigma)).exp() as f32;
-            }
+        pml_cells: PML_CELLS,
+    })?;
+    for j in 0..sim.ny {
+        for i in 0..sim.nx {
+            let (x, y) = sim.center(i, j);
+            sim.p[j * sim.nx + i] = (-(x * x + y * y) / (2.0 * sigma * sigma)).exp() as f32;
         }
     }
+    Ok(sim)
+}
+
+/// A 的試驗場半邊長（m）、時間長度（s）。
+pub const A_HALF: f64 = 2.0;
+pub const A_TIME: f64 = 0.030;
+
+/// 參考場的半邊長：每邊多留 c·t/2 以上，回音來不及進到比較的範圍。
+pub fn a_reference_half() -> f64 {
+    A_HALF + (C * A_TIME / 2.0 + 0.5).ceil()
+}
+
+/// 同一套量法，外框邊界可指定。傳剛性邊界是反向對照：量得到回音，才能相信 A 的數字。
+pub fn reflection_error(dx: f64, edges: Edges) -> Result<GateA, Error> {
+    let mut open = pulse_sim(dx, A_HALF, edges)?;
+    let mut reference = pulse_sim(dx, a_reference_half(), Edges::RIGID)?;
     let pml = if edges.left { PML_CELLS } else { 0 };
     let inner = open.nx - 2 * pml;
     let offset = (reference.nx - inner) / 2;
-    let steps = (time / open.dt).ceil() as usize;
+    let steps = (A_TIME / open.dt).ceil() as usize;
     let region = (pml, pml, inner, inner);
     let (mut worst, mut peak) = (0.0_f64, 0.0_f64);
     for n in 0..=steps {
@@ -269,9 +259,11 @@ pub struct Doubling {
     pub drop_db: f64,
 }
 
-/// 線聲源的自由場：2、4、8 m 的聲壓級。
-pub fn gate_b(dx: f64) -> Result<(GridInfo, Vec<Doubling>), Error> {
-    let mut sim = Sim::new(Config {
+const B_DISTANCES: [f64; 3] = [2.0, 4.0, 8.0];
+
+/// 線聲源的自由場（還沒跑）：接收點在 2、4、8 m。
+pub fn spreading_shot<T: Real>(dx: f64) -> Result<Shot<T>, Error> {
+    let sim = Sim::new(Config {
         dx,
         x0: -1.5,
         x1: 9.5,
@@ -281,29 +273,26 @@ pub fn gate_b(dx: f64) -> Result<(GridInfo, Vec<Doubling>), Error> {
         edges: Edges::ABSORBING,
         pml_cells: PML_CELLS,
     })?;
-    let distances = [2.0, 4.0, 8.0];
-    let receivers = distances.map(|d| (d, 0.0));
     let steps = (22.0 / C / sim.dt).ceil() as usize;
-    let grid = GridInfo {
-        dx,
-        dt: sim.dt,
-        nx: sim.nx,
-        ny: sim.ny,
-        steps,
-    };
-    let traces = record(&mut sim, (0.0, 0.0), &receivers, steps, PEAK_HZ)?;
+    let receivers = B_DISTANCES.map(|d| (d, 0.0));
+    Shot::new(sim, (0.0, 0.0), &receivers, steps, PEAK_HZ)
+}
+
+pub fn gate_b(dx: f64) -> Result<(GridInfo, Vec<Doubling>), Error> {
+    let mut shot: Shot = spreading_shot(dx)?;
+    shot.advance(usize::MAX);
     let mut out = Vec::new();
     for freq in FREQS {
         for i in 0..2 {
             out.push(Doubling {
                 freq,
-                from: distances[i],
-                to: distances[i + 1],
-                drop_db: level(&traces[i], grid.dt, freq) - level(&traces[i + 1], grid.dt, freq),
+                from: B_DISTANCES[i],
+                to: B_DISTANCES[i + 1],
+                drop_db: shot.level(i, freq) - shot.level(i + 1, freq),
             });
         }
     }
-    Ok((grid, out))
+    Ok((grid_info(&shot), out))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -314,8 +303,8 @@ pub struct GateD {
     pub ratio: f64,
 }
 
-/// 不規則初始場跑 10,000 步。absorbing = false：四邊全剛性；true：地面剛性、其他三邊 CPML。
-pub fn gate_d(dx: f64, absorbing: bool) -> Result<GateD, Error> {
+/// D 的初始狀態。absorbing = false：四邊全剛性；true：地面剛性、其他三邊 CPML。
+pub fn random_sim(dx: f64, absorbing: bool) -> Result<Sim, Error> {
     let edges = if absorbing {
         Edges {
             bottom: false,
@@ -324,7 +313,7 @@ pub fn gate_d(dx: f64, absorbing: bool) -> Result<GateD, Error> {
     } else {
         Edges::RIGID
     };
-    let mut sim = Sim::new(Config {
+    let mut sim: Sim = Sim::new(Config {
         dx,
         x0: -3.0,
         x1: 3.0,
@@ -343,6 +332,12 @@ pub fn gate_d(dx: f64, absorbing: bool) -> Result<GateD, Error> {
         seed ^= seed << 5;
         *p = (f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0) as f32;
     }
+    Ok(sim)
+}
+
+/// 不規則初始場跑 10,000 步。
+pub fn gate_d(dx: f64, absorbing: bool) -> Result<GateD, Error> {
+    let mut sim = random_sim(dx, absorbing)?;
     let initial = sim.energy();
     let mut finite = true;
     for n in 1..=D_STEPS {

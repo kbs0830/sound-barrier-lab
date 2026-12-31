@@ -51,6 +51,58 @@ td {
   font-variant-numeric: tabular-nums;
 }
 
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.field label {
+  min-width: 11rem;
+  margin: 0;
+}
+
+.field input[type="range"] {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.field output {
+  min-width: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+select {
+  font: inherit;
+  max-width: 100%;
+}
+
+canvas,
+progress {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+canvas {
+  border: 1px solid GrayText;
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none;
+}
+
+progress {
+  height: 0.5rem;
+}
+
+#street-rows tr:last-child {
+  font-weight: 600;
+}
+
 .notice {
   border-left: 0.25rem solid currentColor;
   padding-left: 0.75rem;

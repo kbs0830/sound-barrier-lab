@@ -1,6 +1,9 @@
-//! 給瀏覽器的匯出函式。不用 wasm-bindgen，也不傳指標：參數和回傳值都是 f64。
+//! 給瀏覽器的匯出函式。不用 wasm-bindgen，參數和回傳值都是數字。
 //!
+//! `shot` 模組會回傳緩衝區的位址，讓 JavaScript 自己讀寫；這裡從不把數字當成位址來讀。
 //! 整個工作區只有這個 crate 出現 `unsafe`，而且只有 `#[unsafe(no_mangle)]`。
+
+pub mod shot;
 
 use sbl_core::scenario::{BarrierRun, BarrierSetup, run_barrier};
 use sbl_core::theory::Geometry;
