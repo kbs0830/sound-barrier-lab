@@ -198,6 +198,8 @@ const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan) 
     `大車 ${Math.round(heavy * 100)}%`,
   ].join("、");
 
+const hasDrawnWalls = ({ a, b }: Setup) => Boolean(a.walls ?? b.walls);
+
 const FLOOR_NAMES = ["一樓", "二樓", "三樓", "四樓", "五樓"];
 const SIDE_NAMES: Record<Side, string> = { a: "A 改造前", b: "B 改造後" };
 
@@ -340,6 +342,7 @@ function render(): void {
   }
   setText("#plan-a", describe(setup.a));
   setText("#plan-b", describe(setup.b));
+  find<HTMLElement>("#wall-error")!.hidden = !hasDrawnWalls(setup);
   setText("#editing", SIDE_NAMES[setup.side]);
   fitCanvas();
   editor.show(setup);
@@ -576,7 +579,7 @@ find("#save-card")?.addEventListener("click", async () => {
     .map(({ total }, floor) => ({ label: `${FLOOR_NAMES[floor]} ${FLOOR_HEIGHTS[setup.site][floor]} m`, value: total }))
     .toReversed();
   const title = scenario ? `${scenario.zh} · ${scenario.en}` : "自訂方案 · Custom plans";
-  drawCard(card, { title, before: describe(setup.a), after: describe(setup.b) }, bars);
+  drawCard(card, { title, before: describe(setup.a), after: describe(setup.b), drawn: hasDrawnWalls(setup) }, bars);
   await downloadCard(card, `sound-barrier-${scenario?.id ?? "custom"}.png`);
 });
 

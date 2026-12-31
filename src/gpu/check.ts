@@ -12,6 +12,8 @@ import { createSolver, type GpuSolver } from "./solver.ts";
 /** 對照容許誤差：任何一格的差 ÷ 接收訊號峰值。理由見 docs/PHYSICS.md 第 5 節。 */
 const LIMIT_MATCH = 1e-4;
 const LIMIT_LEVEL_DB = 0.01;
+/** 只給 EXTREME 那一個場景的逐格比較：超過 LIMIT_MATCH 但沒超過這裡，標成「已知超過」；再高就是失敗。 */
+const KNOWN_MATCH = 1.5e-4;
 const DX = 1 / 70;
 const RHO = 1.204;
 const C = 343;
@@ -27,6 +29,8 @@ export interface Check {
   name: string;
   value: string;
   ok: boolean;
+  /** 超過原門檻，但在已知的範圍內。不是通過，印出來要看得出來。 */
+  known?: boolean;
 }
 
 const peakOf = (data: Float32Array) => data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
@@ -65,7 +69,7 @@ async function readState(gpu: GpuSolver, info: ShotInfo) {
 }
 
 /** 同一場景、同步數：GPU 與 Rust（單精度）逐格相減。聲場在半途與最後各比一次。 */
-export async function matchCpu(gpu: GpuSolver, engine: Engine, name: string, info: ShotInfo): Promise<Check[]> {
+export async function matchCpu(gpu: GpuSolver, engine: Engine, name: string, info: ShotInfo, cellCap = LIMIT_MATCH): Promise<Check[]> {
   gpu.load(engine, info);
   const half = Math.floor(info.steps * 0.4);
   const states: Awaited<ReturnType<typeof readState>>[] = [];
@@ -107,7 +111,8 @@ export async function matchCpu(gpu: GpuSolver, engine: Engine, name: string, inf
     ...compare.map(({ label, max, rms }) => ({
       name: `${name} ${label}`,
       value: `最大 ${max.toExponential(2)}、均方根 ${rms.toExponential(2)}`,
-      ok: max <= LIMIT_MATCH,
+      ok: max <= (label === "接收紀錄" ? LIMIT_MATCH : cellCap),
+      known: max > LIMIT_MATCH,
     })),
     { name: `${name} 聲壓級`, value: `最大差 ${worstDb.toExponential(2)} dB`, ok: worstDb <= LIMIT_LEVEL_DB },
   ];
@@ -218,7 +223,7 @@ async function gateD(gpu: GpuSolver, engine: Engine, kind: 3 | 4): Promise<Check
   };
 }
 
-/** 自己畫的牆：地面與高架各一組。牆極高又緊貼聲源的組合沒過逐格門檻，數字與原因在 docs/PHYSICS.md 第 12 節。 */
+/** 自己畫的牆：地面與高架各一組 */
 const DRAWN: Record<string, Street> = {
   "三段牆 ground": {
     ...BASELINE,
@@ -232,6 +237,14 @@ const DRAWN: Record<string, Street> = {
     walls: [{ at: 2, height: 2 }, { at: 4.3, height: 3.7 }],
     site: "elevated",
   },
+};
+
+/** 高牆緊貼聲源：接收訊號很小，單精度捨入除以它之後，逐格比較超過門檻。原因在 docs/PHYSICS.md 第 12 節。 */
+const EXTREME: Street = {
+  ...BASELINE,
+  shape: "walls",
+  walls: [{ at: 1.2, height: 6 }, { at: 3.5, height: 1.5 }, { at: 11.5, height: 5.5 }],
+  absorptive: true,
 };
 
 /** 每一種設施都比一次，介質全部用上（吸音牆面、多孔隙鋪面）。 */
@@ -255,6 +268,7 @@ async function media(): Promise<{ checks: Check[] }> {
     for (const [name, scene] of Object.entries(DRAWN)) {
       keep(await matchCpu(gpu, engine, name, engine.loadStreet(scene, 1 / 40)));
     }
+    checks.push(...(await matchCpu(gpu, engine, "高牆緊貼聲源 ground", engine.loadStreet(EXTREME, 1 / 40), KNOWN_MATCH)));
     return { checks };
   } finally {
     gpu.destroy();

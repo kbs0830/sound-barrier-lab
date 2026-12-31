@@ -106,8 +106,8 @@ try {
     const started = performance.now();
     const { checks, ...rest } = await evaluate(`window.sblCheck[${JSON.stringify(suite)}]()`);
     console.log(`\n[${suite}] ${((performance.now() - started) / 1000).toFixed(1)} s ${JSON.stringify(rest)}`);
-    for (const { name, value, ok } of checks) {
-      console.log(`${ok ? "過　" : "沒過"} ${name}：${value}`);
+    for (const { name, value, ok, known } of checks) {
+      console.log(`${!ok ? "沒過" : known ? "已知超過" : "過　"} ${name}：${value}`);
       failed ||= !ok;
     }
   }

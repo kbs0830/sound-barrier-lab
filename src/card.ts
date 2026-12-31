@@ -10,6 +10,8 @@ export interface CardText {
   title: string;
   before: string;
   after: string;
+  /** 有自己畫的牆，要加註誤差 */
+  drawn: boolean;
 }
 
 export const CARD = { width: 1200, height: 630 } as const;
@@ -27,7 +29,7 @@ function line(g: CanvasRenderingContext2D, text: string, y: number, size: number
   g.fillText(text, MARGIN, y);
 }
 
-export function drawCard(canvas: HTMLCanvasElement, { title, before, after }: CardText, bars: CardBar[]): void {
+export function drawCard(canvas: HTMLCanvasElement, { title, before, after, drawn }: CardText, bars: CardBar[]): void {
   canvas.width = CARD.width;
   canvas.height = CARD.height;
   const g = canvas.getContext("2d");
@@ -63,6 +65,7 @@ export function drawCard(canvas: HTMLCanvasElement, { title, before, after }: Ca
   });
   g.textBaseline = "alphabetic";
   g.fillStyle = "#4a4a4a";
+  if (drawn) line(g, "自己畫的牆約有 ±1 dB 誤差，差距更小就分不出高低。 / Drawn walls: about ±1 dB error.", 554, 20);
   line(g, "二維模型算出來的相對衰減，尺寸與車流是假設，不是噪音計量測。", 580, 20);
   line(g, "2D model, relative attenuation, assumed dimensions. Not a measurement. · Sound Barrier Lab", 608, 20);
 }
