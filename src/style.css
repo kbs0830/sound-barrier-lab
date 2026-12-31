@@ -6,6 +6,14 @@
   color-scheme: light dark;
   font-family: system-ui, "Noto Sans TC", sans-serif;
   line-height: 1.6;
+  --bar: light-dark(#1f5fa8, #7db3f0);
+  --louder: light-dark(#b3401a, #f0a07d);
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.3;
 }
 
 body {
@@ -74,9 +82,149 @@ td {
   font-variant-numeric: tabular-nums;
 }
 
-select {
+select,
+button,
+input[type="text"] {
+  box-sizing: border-box;
   font: inherit;
   max-width: 100%;
+  min-height: 2.75rem;
+}
+
+input[type="range"] {
+  height: 2.75rem;
+}
+
+input[type="text"] {
+  width: 100%;
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+
+button,
+summary {
+  cursor: pointer;
+}
+
+summary {
+  padding: 0.6rem 0;
+  font-weight: 600;
+}
+
+form label {
+  min-height: 1.75rem;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.choices button {
+  padding: 0.4rem 0.6rem;
+}
+
+#scenarios span {
+  display: block;
+  font-size: 0.8rem;
+}
+
+button[aria-pressed="true"],
+.choice:has(:checked) {
+  outline: 0.2rem solid var(--bar);
+  outline-offset: -0.2rem;
+}
+
+:is(button, select, summary, input):focus-visible,
+.choice:has(:focus-visible),
+.floor:has(:focus-visible) {
+  outline: 0.2rem solid CanvasText;
+  outline-offset: 0.15rem;
+}
+
+.choice {
+  box-sizing: border-box;
+  border: 1px solid GrayText;
+  margin: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+}
+
+#listen {
+  font-weight: 600;
+  padding: 0 1.5rem;
+}
+
+#plans {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+}
+
+#plans dt {
+  font-weight: 600;
+}
+
+#plans dd {
+  margin: 0;
+}
+
+.floor {
+  display: grid;
+  grid-template-columns: 1.25rem 6rem 1fr 7rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  min-height: 2.75rem;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.floor:has(:checked) {
+  font-weight: 600;
+}
+
+.track {
+  border-left: 1px solid GrayText;
+}
+
+.bar {
+  display: block;
+  height: 1.25rem;
+  background: var(--bar);
+}
+
+.bar.louder {
+  background: var(--louder);
+}
+
+.floor output {
+  text-align: right;
+}
+
+@media (max-width: 26rem) {
+  /* 名稱自己一行，滑桿和數字才會留在同一行 */
+  .field label {
+    flex-basis: 100%;
+  }
+
+  .floor {
+    grid-template-columns: 1.25rem 1fr 7rem;
+    gap: 0.25rem 0.5rem;
+    padding: 0.5rem 0;
+  }
+
+  .floor .track {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
 }
 
 canvas,
@@ -112,5 +260,11 @@ progress {
   th,
   td {
     border-color: CanvasText;
+  }
+
+  .bar,
+  .bar.louder {
+    background: CanvasText;
+    forced-color-adjust: none;
   }
 }
