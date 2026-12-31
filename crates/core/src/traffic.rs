@@ -62,6 +62,16 @@ pub fn sum_db(levels: impl IntoIterator<Item = f64>) -> f64 {
         .log10()
 }
 
+/// 推進噪音占一個頻帶能量的比例（0 到 1）。試聽用它決定引擎諧波有多大。超出範圍回 None。
+pub fn propulsion_share(kmh: f64, heavy: f64, band: usize) -> Option<f64> {
+    let total = emission(kmh, heavy)?.get(band).copied()?;
+    let part = |vehicle: &Vehicle, fraction: f64| {
+        vehicle.propulsion(band, kmh) + 10.0 * (fraction / kmh).log10()
+    };
+    let propulsion = sum_db([part(&LIGHT, 1.0 - heavy), part(&HEAVY, heavy)]);
+    Some(10.0_f64.powf((propulsion - total) / 10.0))
+}
+
 /// 每公尺車道的聲功率級（沒有 A 加權），每小時 1000 輛、大車占 heavy（0 到 1）。
 ///
 /// CNOSSOS-EU 式 2.2.1：L_W + 10·log10(Q/(1000·v))。車流量固定時，開得越慢，路上同時的車越多。

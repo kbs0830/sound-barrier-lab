@@ -53,7 +53,7 @@ describe("場景", () => {
   it("每種設施在允許的高度兩端都載得進去，超出就拒絕", () => {
     for (const shape of SHAPES) {
       const [low, high] = HEIGHT_RANGE[shape];
-      const street = (height: number): Street => ({ shape, height, absorptive: true, road: "porous" });
+      const street = (height: number): Street => ({ shape, height, absorptive: true, road: "porous", site: "ground" });
       for (const height of [low, high]) expect(engine.loadStreet(street(height), 0.1).receivers).toBe(3);
       if (shape !== "none") {
         expect(() => engine.loadStreet(street(high + 0.5), 0.1)).toThrow(RangeError);

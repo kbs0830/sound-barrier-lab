@@ -5,7 +5,7 @@ use sbl_core::bands::level_a;
 use sbl_core::fdtd::{Config, Edges, PML_CELLS, Sim};
 use sbl_core::scenario::{DX, PEAK_HZ};
 use sbl_core::shot::Shot;
-use sbl_core::street::{Road, Shape, Street};
+use sbl_core::street::{Road, Shape, Site, Street};
 use std::sync::OnceLock;
 
 const COARSE: f64 = 1.0 / 40.0;
@@ -28,6 +28,7 @@ fn walls() -> &'static [[[f64; 5]; 3]; 3] {
                             height,
                             absorptive: false,
                             road: Road::Dense,
+                            site: Site::Ground,
                         };
                         let mut shot = street.shot(COARSE).unwrap();
                         shot.advance(usize::MAX);
@@ -96,4 +97,52 @@ fn slower_traffic_is_quieter() {
             }
         }
     }
+}
+
+/// 高架：聲源在橋面上、五個接收點，牆讓每一層都變小聲；植物與土堤不能放在橋面上。
+#[test]
+fn elevated_road_reaches_five_floors() {
+    let street = |shape, height| Street {
+        shape,
+        height,
+        absorptive: false,
+        road: Road::Dense,
+        site: Site::Elevated,
+    };
+    let run = |s: Street| {
+        let mut shot = s.shot(0.1).unwrap();
+        shot.advance(usize::MAX);
+        assert_eq!(shot.probes.len(), 5);
+        [0, 1, 2, 3, 4].map(|r| level_a(&shot.transfers(r), 70.0, 0.1).unwrap())
+    };
+    let (low, high) = (
+        run(street(Shape::Vertical, 1.0)),
+        run(street(Shape::TTop, 3.0)),
+    );
+    println!("{low:.1?} {high:.1?}");
+    assert!(low.iter().zip(&high).all(|(a, b)| b < a));
+    let deck = street(Shape::Vertical, 1.0);
+    // 橋面板、橋下的空氣、牆、地面
+    assert_eq!(deck.material(-3.0, 6.9), 1);
+    assert_eq!(deck.material(-3.0, 5.9), 0);
+    assert_eq!(deck.material(0.5, 6.9), 0);
+    assert_eq!(deck.material(-0.1, 7.9), 1);
+    assert_eq!(deck.material(-3.0, -0.01), 1);
+    for shape in [Shape::Berm, Shape::Hedge, Shape::BermArc, Shape::Trees] {
+        assert!(street(shape, shape.heights().0).shot(0.1).is_err());
+    }
+}
+
+/// 推進噪音占的比例：低頻、低速、大車多時比較大。
+#[test]
+fn propulsion_share_is_a_fraction() {
+    use sbl_core::traffic::propulsion_share;
+    let share = |v, h, b| propulsion_share(v, h, b).unwrap();
+    println!("{:.3?}", [0, 1, 2, 3, 4].map(|b| share(50.0, 0.1, b)));
+    for b in 0..5 {
+        assert!((0.0..=1.0).contains(&share(50.0, 0.1, b)));
+        assert!(share(30.0, 0.1, b) > share(90.0, 0.1, b));
+    }
+    assert!(propulsion_share(50.0, 0.1, 5).is_none());
+    assert!(propulsion_share(10.0, 0.1, 0).is_none());
 }

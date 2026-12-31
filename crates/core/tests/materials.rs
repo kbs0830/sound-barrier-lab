@@ -2,7 +2,7 @@
 
 use sbl_core::fdtd::{Config, Edges, Medium, PML_CELLS, Sim, dft};
 use sbl_core::materials::*;
-use sbl_core::street::{Road, Shape, Street};
+use sbl_core::street::{Road, Shape, Site, Street};
 use sbl_core::{C, CFL};
 
 const DX: f64 = 1.0 / 70.0;
@@ -147,9 +147,10 @@ fn every_street_is_stable() {
     for shape in Shape::ALL {
         let street = Street {
             shape,
-            height: shape.heights().1.min(3.0),
+            height: shape.heights().1.min(3.0).max(shape.heights().0),
             absorptive: true,
             road: Road::Porous,
+            site: Site::Ground,
         };
         let mut sim = street.shot(0.1).unwrap().sim;
         let mut seed = 0x2545_f491_u32;
@@ -179,6 +180,7 @@ fn shapes_are_where_they_should_be() {
         height,
         absorptive: false,
         road: Road::Dense,
+        site: Site::Ground,
     };
     assert_eq!(street(Shape::Vertical, 3.0).material(-0.1, 2.9), 1);
     assert_eq!(street(Shape::Vertical, 3.0).material(-0.1, 3.1), 0);
@@ -190,6 +192,12 @@ fn shapes_are_where_they_should_be() {
     assert_eq!(street(Shape::Arc, 3.0).material(-0.1, 1.0), 1);
     assert_eq!(street(Shape::Berm, 1.5).material(-2.0, 0.3), 4);
     assert_eq!(street(Shape::Hedge, 1.5).material(0.0, 1.0), 5);
+    assert_eq!(street(Shape::BermArc, 4.5).material(-2.0, 0.3), 4);
+    assert_eq!(street(Shape::BermArc, 4.5).material(-0.1, 2.0), 1);
+    assert_eq!(street(Shape::BermArc, 4.5).material(-1.4, 4.4), 1);
+    assert_eq!(street(Shape::BermArc, 4.5).material(-1.0, 2.0), 0);
+    assert_eq!(street(Shape::Trees, 5.0).material(1.0, 4.0), 5);
+    assert_eq!(street(Shape::Trees, 5.0).material(0.0, 1.9), 0);
     for shape in Shape::ALL {
         let s = street(shape, shape.heights().1);
         for (x, y) in sbl_core::street::RECEIVERS
