@@ -1,0 +1,64 @@
+@view-transition {
+  navigation: auto;
+}
+
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, "Noto Sans TC", sans-serif;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+label {
+  display: inline-block;
+  margin-right: 1rem;
+  padding: 0.5rem 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.5rem 0;
+}
+
+th,
+td {
+  border-bottom: 1px solid GrayText;
+  padding: 0.4rem 0.5rem 0.4rem 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.notice {
+  border-left: 0.25rem solid currentColor;
+  padding-left: 0.75rem;
+}
+
+@media (forced-colors: active) {
+  th,
+  td {
+    border-color: CanvasText;
+  }
+}

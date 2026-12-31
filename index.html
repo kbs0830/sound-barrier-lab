@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'"
+    />
+    <title>隔音牆插入損失｜Sound Barrier Lab</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>隔音牆能擋掉多少聲音</h1>
+      <p class="notice">這是相對衰減的模擬，不是噪音計量測。</p>
+      <p lang="en">
+        Insertion loss of a noise barrier. This is a simulation of relative attenuation, not a calibrated
+        noise measurement. Model: 2D (line source), no ground, zero-thickness rigid wall, no air absorption.
+      </p>
+      <p>聲源在牆前 5 m、高 0.5 m；接收點在牆後 5 m、高 1.5 m。二維模型（線聲源），沒有地面、沒有大氣吸收。</p>
+      <form id="controls">
+        <fieldset>
+          <legend>牆高 / Wall height</legend>
+          <label><input type="radio" name="height" value="3" checked /> 3 m</label>
+          <label><input type="radio" name="height" value="4" /> 4 m</label>
+          <label><input type="radio" name="height" value="5" /> 5 m</label>
+        </fieldset>
+      </form>
+      <p id="status" role="status">目前顯示的是預先算好的 Maekawa 公式估算值（牆高 3 m）。</p>
+      <table>
+        <caption id="caption">牆高 3 m 的插入損失</caption>
+        <thead>
+          <tr>
+            <th scope="col">頻率<br /><span lang="en">Frequency</span></th>
+            <th scope="col">模擬<br /><span lang="en">Simulation</span></th>
+            <th scope="col">公式<br /><span lang="en">Maekawa</span></th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><th scope="row">250 Hz</th><td>—</td><td>14.0 dB</td></tr>
+          <tr><th scope="row">500 Hz</th><td>—</td><td>16.8 dB</td></tr>
+          <tr><th scope="row">1000 Hz</th><td>—</td><td>19.6 dB</td></tr>
+          <tr><th scope="row">2000 Hz</th><td>—</td><td>22.6 dB</td></tr>
+        </tbody>
+      </table>
+      <p>模擬是低解析度版本，和理論精確解的差距見原始碼倉庫的 docs/PHYSICS.md。</p>
+      <noscript><p>沒有 JavaScript 時只看得到上面牆高 3 m 的公式估算值。</p></noscript>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

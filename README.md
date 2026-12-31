@@ -15,6 +15,30 @@
 - **Engineering Validation** — Calibrated against classical **Maekawa barrier diffraction** ($N$ Fresnel number attenuation) and ISO 9613-2 geometric spreading before exposing interactive claims.
 - **100% Client-Side & Open Source** — Zero backend server required; shareable scenario URLs + downloadable A/B acoustic comparison cards.
 
+## 目前狀態
+
+只做完 Phase 0（[issue 1](https://github.com/kbs0830/sound-barrier-lab/issues/1)）：CPU 版 2D FDTD 的物理驗證、WASM 低解析度版、一頁最小的插入損失頁面。
+上面「What It Does」列的 WebGPU 求解器、試聽、街道編輯器都還沒做。驗證數字與限制見 [docs/PHYSICS.md](docs/PHYSICS.md)。
+
+## 怎麼跑
+
+需要 Node 24 以上與 pnpm。WASM 已經提交在 `public/`，只跑網頁不需要 Rust。
+
+```sh
+pnpm install
+pnpm dev          # 本機開發伺服器
+pnpm test         # 前端測試
+pnpm typecheck && pnpm lint && pnpm build
+```
+
+改 Rust 時（Rust stable，含 `wasm32-unknown-unknown` 目標）：
+
+```sh
+cargo test --workspace
+cargo run --release -p sbl-bench   # 重跑門檻與附表，寫出 docs/data/phase0.json
+pnpm build:wasm                    # 重編 public/sbl.wasm
+```
+
 ## Roadmap / 開發藍圖
 
 See [GitHub Issues](https://github.com/kbs0830/sound-barrier-lab/issues) for phased milestones:
