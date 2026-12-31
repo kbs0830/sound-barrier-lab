@@ -5,8 +5,10 @@
 #![forbid(unsafe_code)]
 
 pub mod fdtd;
+pub mod materials;
 pub mod scenario;
 pub mod shot;
+pub mod street;
 pub mod theory;
 
 /// 聲速（m/s）。假設乾空氣、約 20 °C。

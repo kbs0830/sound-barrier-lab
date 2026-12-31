@@ -3,6 +3,19 @@
 const BUFFERS = { p: 0, vx: 1, vy: 2, traces: 3, cells: 4, table: 5, probes: 6, wave: 7 } as const;
 const INFO = { nx: 0, ny: 1, steps: 2, receivers: 3, dt: 4, dx: 5, cv: 6, cp: 7 } as const;
 
+/** 順序和 crates/core/src/street.rs 的 Shape::ALL 相同 */
+export const SHAPES = ["none", "vertical", "t-top", "y-top", "arc", "berm", "hedge"] as const;
+export type Shape = (typeof SHAPES)[number];
+
+export interface Street {
+  shape: Shape;
+  /** 設施頂端高度（m） */
+  height: number;
+  /** 牆面向道路那一側是否吸音 */
+  absorptive: boolean;
+  road: "dense" | "porous";
+}
+
 export type ShotInfo = Record<keyof typeof INFO, number>;
 
 type Fn = (...args: number[]) => number;
@@ -11,6 +24,7 @@ const NAMES = [
   "sbl_insertion_loss",
   "sbl_load_screen",
   "sbl_load_gate",
+  "sbl_load_street",
   "sbl_info",
   "sbl_ptr",
   "sbl_len",
@@ -58,6 +72,12 @@ export class Engine {
   /** 0：B；1：A 的試驗場；2：A 的參考場；3：D 剛性；4：D 吸收邊界 */
   loadGate(kind: number): ShotInfo {
     return this.loaded(this.fn.sbl_load_gate(kind));
+  }
+
+  loadStreet({ shape, height, absorptive, road }: Street, dx: number): ShotInfo {
+    return this.loaded(
+      this.fn.sbl_load_street(SHAPES.indexOf(shape), height, absorptive ? 1 : 0, road === "porous" ? 1 : 0, dx),
+    );
   }
 
   private loaded(ok: number): ShotInfo {

@@ -2,7 +2,7 @@
 // 門檻數字照 docs/PHYSICS.md，不可放寬。
 
 import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
-import { Engine, type ShotInfo } from "../shot.ts";
+import { Engine, SHAPES, type ShotInfo } from "../shot.ts";
 import { createSolver, type GpuSolver } from "./solver.ts";
 
 /** 對照容許誤差：任何一格的差 ÷ 接收訊號峰值。理由見 docs/PHYSICS.md 第 5 節。 */
@@ -11,6 +11,7 @@ const LIMIT_LEVEL_DB = 0.01;
 const DX = 1 / 70;
 const RHO = 1.204;
 const C = 343;
+const RHO_C = RHO * C;
 
 const exact: Record<number, readonly number[]> = {
   3: [14.08, 16.92, 19.88, 22.87],
@@ -80,7 +81,7 @@ export async function matchCpu(gpu: GpuSolver, engine: Engine, name: string, inf
   const cpuTraces = engine.view("traces").slice();
   const peak = peakOf(cpuTraces);
   // 速度乘上 ρc 換成聲壓的單位再比
-  const scales = { p: peak, vx: peak / (RHO * C), vy: peak / (RHO * C) };
+  const scales = { p: peak, vx: peak / RHO_C, vy: peak / RHO_C };
   cpuStates.forEach((cpu, i) => {
     for (const key of ["p", "vx", "vy"] as const) {
       const label = `${key}@${i ? info.steps : half}`;
@@ -213,6 +214,26 @@ async function gateD(gpu: GpuSolver, engine: Engine, kind: 3 | 4): Promise<Check
   };
 }
 
+/** 每一種設施都比一次，介質全部用上（吸音牆面、多孔隙鋪面）。 */
+async function media(): Promise<{ checks: Check[] }> {
+  const engine = await loadEngine();
+  const gpu = await createSolver();
+  if (!gpu) throw new Error("拿不到 WebGPU 裝置");
+  const checks: Check[] = [];
+  const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2 };
+  try {
+    for (const shape of SHAPES) {
+      const street = { shape, height: heights[shape], absorptive: true, road: "porous" } as const;
+      const all = await matchCpu(gpu, engine, shape, engine.loadStreet(street, 1 / 40));
+      const worst = all.filter((c) => !c.ok);
+      checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
+    }
+    return { checks };
+  } finally {
+    gpu.destroy();
+  }
+}
+
 export async function loadEngine(): Promise<Engine> {
   const engine = await Engine.load(async () => (await fetch("/sbl.wasm")).arrayBuffer());
   if (!engine) throw new Error("sbl.wasm 載入失敗");
@@ -242,7 +263,7 @@ async function gates(): Promise<{ adapter: unknown; checks: Check[] }> {
 
 declare global {
   interface Window {
-    sblCheck: { gates: typeof gates };
+    sblCheck: { gates: typeof gates; media: typeof media };
   }
 }
-window.sblCheck = { gates };
+window.sblCheck = { gates, media };

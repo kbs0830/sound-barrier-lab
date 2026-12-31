@@ -9,6 +9,7 @@ use sbl_core::scenario::{
     pulse_sim, random_sim, spreading_shot,
 };
 use sbl_core::shot::Shot;
+use sbl_core::street::{Road, Shape, Street};
 use sbl_core::{C, CFL, Error};
 use std::cell::RefCell;
 
@@ -71,6 +72,27 @@ pub extern "C" fn sbl_load_gate(kind: u32) -> u32 {
         4 => quiet(random_sim(DX, true), D_STEPS),
         _ => Err(Error::OutOfRange),
     })
+}
+
+/// 街道剖面。shape 依 `Shape::ALL` 的順序；road：0 密級配、1 多孔隙。成功回 1。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_load_street(
+    shape: u32,
+    height: f64,
+    absorptive: u32,
+    road: u32,
+    dx: f64,
+) -> u32 {
+    let Some(&shape) = Shape::ALL.get(shape as usize) else {
+        return load(Err(Error::OutOfRange));
+    };
+    let street = Street {
+        shape,
+        height,
+        absorptive: absorptive != 0,
+        road: if road == 0 { Road::Dense } else { Road::Porous },
+    };
+    load(street.shot(dx))
 }
 
 /// 場景的數字。0 nx、1 ny、2 步數、3 接收點數、4 dt、5 dx、6 與 7 是速度與聲壓的更新係數。
