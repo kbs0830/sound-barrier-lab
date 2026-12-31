@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use sbl_core::bands::level_a;
-use sbl_core::street::{PATH, Road, Shape, Street};
+use sbl_core::street::{PATH, Road, Shape, Site, Street};
 use std::sync::Mutex;
 
 type Transfers = [[f64; 5]; 3];
@@ -43,6 +43,7 @@ fn street(shape: Shape, height: f64, absorptive: bool, road: Road) -> Street {
         height,
         absorptive,
         road,
+        site: Site::Ground,
     }
 }
 

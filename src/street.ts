@@ -5,14 +5,15 @@ import type { GpuSolver } from "./gpu/solver.ts";
 import type { Engine, Shape, Street } from "./shot.ts";
 
 export const BANDS = [125, 250, 500, 1000, 2000] as const;
-export const FLOORS = 3;
+/** 各樓層接收點離地高度（m）。和 crates/core/src/street.rs 相同。 */
+export const FLOOR_HEIGHTS = { ground: [1.5, 4.5, 7.5], elevated: [1.5, 4.5, 7.5, 10.5, 13.5] } as const;
 
 /** 驗證過的格距（2 kHz 一個波長 12 格） */
 export const DX_GPU = 1 / 70;
 /** WASM 的低解析度格距（2 kHz 一個波長約 7 格） */
 export const DX_CPU = 1 / 40;
 
-export const BASELINE: Street = { shape: "none", height: 0, absorptive: false, road: "dense" };
+export const BASELINE: Street = { shape: "none", height: 0, absorptive: false, road: "dense", site: "ground" };
 
 /** 每種設施可用的高度（m）。和 crates/core/src/street.rs 的 Shape::heights 相同。 */
 export const HEIGHT_RANGE: Record<Shape, readonly [number, number]> = {
@@ -23,7 +24,13 @@ export const HEIGHT_RANGE: Record<Shape, readonly [number, number]> = {
   arc: [2, 6],
   berm: [0.5, 1.5],
   hedge: [0.5, 2],
+  "berm-arc": [3.5, 6],
+  trees: [3, 6],
 };
+
+/** 土堤與植物不會長在橋面上。 */
+export const fits = (shape: Shape, site: Street["site"]) =>
+  site === "ground" || !["berm", "hedge", "berm-arc", "trees"].includes(shape);
 
 export interface Traffic {
   kmh: number;
@@ -44,21 +51,22 @@ export interface Attenuation {
   total: number;
 }
 
-const sumDb = (levels: number[]) => 10 * Math.log10(levels.reduce((sum, l) => sum + 10 ** (l / 10), 0));
+export const sumDb = (levels: number[]) => 10 * Math.log10(levels.reduce((sum, l) => sum + 10 ** (l / 10), 0));
 
-/** 和「沒有設施、密級配瀝青、基準車流」比，每個接收點少多少。車速改變時只要重算這裡，不用重跑波動。 */
+/** 改造後比改造前（預設是基準車流），每個接收點少多少。車速改變時只要重算這裡，不用重跑波動。 */
 export function attenuation(
   engine: Pick<Engine, "emission">,
   baseline: Transfers,
   current: Transfers,
   traffic: Traffic,
+  from: Traffic = BASE_TRAFFIC,
 ): Attenuation[] {
   const spectrum = ({ kmh, heavy }: Traffic) => BANDS.map((_, b) => engine.emission(kmh, heavy, b));
-  const [before, after] = [spectrum(BASE_TRAFFIC), spectrum(traffic)];
+  const [before, after] = [spectrum(from), spectrum(traffic)];
   return baseline.map((base, r) => {
-    const from = base.map((t, b) => t + before[b]!);
+    const was = base.map((t, b) => t + before[b]!);
     const to = current[r]!.map((t, b) => t + after[b]!);
-    return { bands: from.map((l, b) => l - to[b]!), total: sumDb(from) - sumDb(to) };
+    return { bands: was.map((l, b) => l - to[b]!), total: sumDb(was) - sumDb(to) };
   });
 }
 
@@ -106,7 +114,7 @@ export async function runStreet(
   }
   await gpu?.finish(engine);
   if (gpu?.lost) throw new Error("WebGPU 裝置失效");
-  return Array.from({ length: FLOORS }, (_, r) => BANDS.map((_band, b) => engine.transfer(r, b)));
+  return Array.from({ length: info.receivers }, (_, r) => BANDS.map((_band, b) => engine.transfer(r, b)));
 }
 
 /** 繞射波快到外牆的時刻（模擬時間約 37 ms） */

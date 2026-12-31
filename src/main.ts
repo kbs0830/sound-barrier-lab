@@ -145,6 +145,7 @@ function readStreet(form: HTMLFormElement) {
           shape,
           height: Number(data.get("wall")),
           absorptive: data.get("absorptive") !== null,
+          site: "ground",
           road: data.get("road") === "porous" ? "porous" : "dense",
         };
   return { street, traffic: { kmh: Number(data.get("speed")), heavy: Number(data.get("heavy")) / 100 } };

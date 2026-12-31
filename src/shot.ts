@@ -4,7 +4,7 @@ const BUFFERS = { p: 0, vx: 1, vy: 2, traces: 3, cells: 4, table: 5, probes: 6, 
 const INFO = { nx: 0, ny: 1, steps: 2, receivers: 3, dt: 4, dx: 5, cv: 6, cp: 7 } as const;
 
 /** 順序和 crates/core/src/street.rs 的 Shape::ALL 相同 */
-export const SHAPES = ["none", "vertical", "t-top", "y-top", "arc", "berm", "hedge"] as const;
+export const SHAPES = ["none", "vertical", "t-top", "y-top", "arc", "berm", "hedge", "berm-arc", "trees"] as const;
 export type Shape = (typeof SHAPES)[number];
 
 export interface Street {
@@ -14,6 +14,8 @@ export interface Street {
   /** 牆面向道路那一側是否吸音 */
   absorptive: boolean;
   road: "dense" | "porous";
+  /** 車道在地面，或在離地 7 m 的高架橋面 */
+  site: "ground" | "elevated";
 }
 
 export type ShotInfo = Record<keyof typeof INFO, number>;
@@ -33,6 +35,7 @@ const NAMES = [
   "sbl_energy",
   "sbl_transfer",
   "sbl_emission",
+  "sbl_propulsion_share",
 ] as const;
 
 export class Engine {
@@ -76,9 +79,16 @@ export class Engine {
     return this.loaded(this.fn.sbl_load_gate(kind));
   }
 
-  loadStreet({ shape, height, absorptive, road }: Street, dx: number): ShotInfo {
+  loadStreet({ shape, height, absorptive, road, site }: Street, dx: number): ShotInfo {
     return this.loaded(
-      this.fn.sbl_load_street(SHAPES.indexOf(shape), height, absorptive ? 1 : 0, road === "porous" ? 1 : 0, dx),
+      this.fn.sbl_load_street(
+        SHAPES.indexOf(shape),
+        height,
+        absorptive ? 1 : 0,
+        road === "porous" ? 1 : 0,
+        site === "elevated" ? 1 : 0,
+        dx,
+      ),
     );
   }
 
@@ -118,6 +128,11 @@ export class Engine {
   /** 每公尺車道的 A 加權聲功率級 */
   emission(kmh: number, heavy: number, band: number): number {
     return this.fn.sbl_emission(kmh, heavy, band);
+  }
+
+  /** 推進噪音占這個頻帶能量的比例（0 到 1） */
+  propulsionShare(kmh: number, heavy: number, band: number): number {
+    return this.fn.sbl_propulsion_share(kmh, heavy, band);
   }
 
   energy(): number {

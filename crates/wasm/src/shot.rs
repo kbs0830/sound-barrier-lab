@@ -9,8 +9,8 @@ use sbl_core::scenario::{
     pulse_sim, random_sim, spreading_shot,
 };
 use sbl_core::shot::Shot;
-use sbl_core::street::{Road, Shape, Street};
-use sbl_core::traffic::{A_WEIGHT, emission};
+use sbl_core::street::{Road, Shape, Site, Street};
+use sbl_core::traffic::{A_WEIGHT, emission, propulsion_share};
 use sbl_core::{C, CFL, Error};
 use std::cell::RefCell;
 
@@ -75,13 +75,14 @@ pub extern "C" fn sbl_load_gate(kind: u32) -> u32 {
     })
 }
 
-/// 街道剖面。shape 依 `Shape::ALL` 的順序；road：0 密級配、1 多孔隙。成功回 1。
+/// 街道剖面。shape 依 `Shape::ALL` 的順序；road：0 密級配、1 多孔隙；elevated：0 地面道路、1 高架。成功回 1。
 #[unsafe(no_mangle)]
 pub extern "C" fn sbl_load_street(
     shape: u32,
     height: f64,
     absorptive: u32,
     road: u32,
+    elevated: u32,
     dx: f64,
 ) -> u32 {
     let Some(&shape) = Shape::ALL.get(shape as usize) else {
@@ -92,6 +93,11 @@ pub extern "C" fn sbl_load_street(
         height,
         absorptive: absorptive != 0,
         road: if road == 0 { Road::Dense } else { Road::Porous },
+        site: if elevated == 0 {
+            Site::Ground
+        } else {
+            Site::Elevated
+        },
     };
     load(street.shot(dx))
 }
@@ -183,6 +189,12 @@ pub extern "C" fn sbl_emission(kmh: f64, heavy: f64, band: u32) -> f64 {
         (Some(levels), Some(weight)) => levels[band] + weight,
         _ => f64::NAN,
     }
+}
+
+/// 推進噪音占這個頻帶能量的比例（0 到 1）；超出範圍回 NaN。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_propulsion_share(kmh: f64, heavy: f64, band: u32) -> f64 {
+    propulsion_share(kmh, heavy, band as usize).unwrap_or(f64::NAN)
 }
 
 /// 門檻 D 用的離散能量。

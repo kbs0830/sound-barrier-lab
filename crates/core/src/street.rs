@@ -1,4 +1,4 @@
-//! 街道剖面：一條車道（線聲源）、一道隔音設施、一面建築外牆、三個樓層的接收點。
+//! 街道剖面：一條車道（線聲源）、一道隔音設施、一面建築外牆、各樓層的接收點（地面道路三個，高架五個）。
 //! 尺寸都是示範用的假設，列在 docs/PHYSICS.md 第 6 節。
 
 use crate::fdtd::{Config, Edges, Medium, PML_CELLS, Sim};
@@ -12,6 +12,13 @@ pub const SOURCE: (f64, f64) = (-5.0, 0.05);
 pub const FACADE_X: f64 = 10.0;
 /// 外牆前 1 m，一、二、三樓窗戶高度。
 pub const RECEIVERS: [(f64, f64); 3] = [(9.0, 1.5), (9.0, 4.5), (9.0, 7.5)];
+/// 高架橋面離地。
+pub const DECK_Y: f64 = 7.0;
+/// 橋面板厚度。
+pub const DECK_THICKNESS: f64 = 1.0;
+/// 高架旁的建築多算到五樓。
+pub const RECEIVERS_ELEVATED: [(f64, f64); 5] =
+    [(9.0, 1.5), (9.0, 4.5), (9.0, 7.5), (9.0, 10.5), (9.0, 13.5)];
 /// 路面到這裡為止，再往右是一般硬鋪面。
 pub const KERB_X: f64 = -1.5;
 /// 牆體厚度。
@@ -25,6 +32,7 @@ pub const PATH_OPEN: f64 = 90.0;
 
 const LEFT: f64 = -7.0;
 const TOP: f64 = 9.5;
+const TOP_ELEVATED: f64 = 15.5;
 /// T、Y 型頂往兩邊各伸出多少。
 const CAP_REACH: f64 = 0.5;
 const ARC_RADIUS: f64 = 1.5;
@@ -32,6 +40,11 @@ const HEDGE_WIDTH: f64 = 1.0;
 const BERM_TOP: f64 = 1.0;
 /// 土堤邊坡：高 1、寬 1.5。
 const BERM_SLOPE: f64 = 1.5;
+/// 土堤上再立弧形牆時，土堤本身的高度。
+const BERM_UNDER_ARC: f64 = 1.5;
+/// 一排樹：樹冠寬度，與樹冠底離地多高（樹幹不算）。
+const CROWN_WIDTH: f64 = 3.0;
+const CROWN_BASE: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
@@ -43,10 +56,21 @@ pub enum Shape {
     Arc,
     Berm,
     Hedge,
+    /// 土堤頂上立弧形牆；高度從路面算到牆頂
+    BermArc,
+    /// 一排樹的樹冠
+    Trees,
+}
+
+/// 車道在地面，還是在高架橋面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Site {
+    Ground,
+    Elevated,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 7] = [
+    pub const ALL: [Shape; 9] = [
         Shape::None,
         Shape::Vertical,
         Shape::TTop,
@@ -54,6 +78,8 @@ impl Shape {
         Shape::Arc,
         Shape::Berm,
         Shape::Hedge,
+        Shape::BermArc,
+        Shape::Trees,
     ];
 
     /// 可用的高度範圍（m）。土堤與綠籬只做低矮的。
@@ -65,7 +91,18 @@ impl Shape {
             Shape::Arc => (2.0, 6.0),
             Shape::Berm => (0.5, 1.5),
             Shape::Hedge => (0.5, 2.0),
+            Shape::BermArc => (3.5, 6.0),
+            Shape::Trees => (3.0, 6.0),
         }
+    }
+
+    /// 土堤與植物不會長在橋面上。
+    pub fn fits(self, site: Site) -> bool {
+        site == Site::Ground
+            || !matches!(
+                self,
+                Shape::Berm | Shape::Hedge | Shape::BermArc | Shape::Trees
+            )
     }
 }
 
@@ -85,6 +122,7 @@ pub struct Street {
     /// 牆面向道路那一側是否吸音（土堤與綠籬不看）。
     pub absorptive: bool,
     pub road: Road,
+    pub site: Site,
 }
 
 impl Street {
@@ -94,7 +132,27 @@ impl Street {
         height: 0.0,
         absorptive: false,
         road: Road::Dense,
+        site: Site::Ground,
     };
+
+    /// 路面高度；設施高度從這裡往上算。
+    pub fn road_y(&self) -> f64 {
+        match self.site {
+            Site::Ground => 0.0,
+            Site::Elevated => DECK_Y,
+        }
+    }
+
+    pub fn source(&self) -> (f64, f64) {
+        (SOURCE.0, self.road_y() + SOURCE.1)
+    }
+
+    pub fn receivers(&self) -> &'static [(f64, f64)] {
+        match self.site {
+            Site::Ground => &RECEIVERS,
+            Site::Elevated => &RECEIVERS_ELEVATED,
+        }
+    }
 }
 
 const HARD: u8 = 1;
@@ -117,14 +175,28 @@ pub fn media(dt: f64, dx: f64) -> [Medium; 5] {
 impl Street {
     /// 這個位置是什麼介質；0 是空氣。設施靠建築那一面在 x = 0（土堤、綠籬以 x = 0 為中心）。
     pub fn material(&self, x: f64, y: f64) -> u8 {
+        let road = match self.road {
+            Road::Porous if x < KERB_X => POROUS,
+            _ => HARD,
+        };
         if y < 0.0 {
-            return match self.road {
-                Road::Porous if x < KERB_X => POROUS,
-                _ => HARD,
+            return if self.site == Site::Ground {
+                road
+            } else {
+                HARD
             };
         }
         if x > FACADE_X {
             return HARD;
+        }
+        let y = y - self.road_y();
+        if y < 0.0 {
+            // 橋面板（懸在空中）以外是空氣；鋪面只在上半部
+            return match -y / DECK_THICKNESS {
+                depth if x > 0.0 || depth > 1.0 => 0,
+                depth if depth > 0.5 => HARD,
+                _ => road,
+            };
         }
         let h = self.height;
         if self.shape == Shape::None || y > h {
@@ -159,7 +231,8 @@ impl Street {
                     0
                 }
             }
-            Shape::Arc => {
+            Shape::BermArc if x.abs() < BERM_TOP / 2.0 + BERM_SLOPE * (BERM_UNDER_ARC - y) => GRASS,
+            Shape::Arc | Shape::BermArc => {
                 let spring_line = h - ARC_RADIUS;
                 if y < spring_line {
                     return if stem { face(road_side) } else { 0 };
@@ -173,6 +246,7 @@ impl Street {
             }
             Shape::Berm if x.abs() < BERM_TOP / 2.0 + BERM_SLOPE * (h - y) => GRASS,
             Shape::Hedge if x.abs() < HEDGE_WIDTH / 2.0 => LEAVES,
+            Shape::Trees if y > CROWN_BASE && x.abs() < CROWN_WIDTH / 2.0 => LEAVES,
             _ => 0,
         }
     }
@@ -189,7 +263,7 @@ impl Street {
     pub fn shot_with_path(&self, dx: f64, path: f64) -> Result<Shot, Error> {
         let (low, high) = self.shape.heights();
         let height_ok = self.shape == Shape::None || (self.height >= low && self.height <= high);
-        if !(height_ok && (1.0 / 80.0..=0.1).contains(&dx)) {
+        if !(height_ok && self.shape.fits(self.site) && (1.0 / 80.0..=0.1).contains(&dx)) {
             return Err(Error::OutOfRange);
         }
         let mut sim: Sim = Sim::new(Config {
@@ -198,7 +272,10 @@ impl Street {
             // 外牆表面後面留幾格實心
             x1: FACADE_X + 4.0 * dx,
             y0: -2.0 * dx,
-            y1: TOP,
+            y1: match self.site {
+                Site::Ground => TOP,
+                Site::Elevated => TOP_ELEVATED,
+            },
             cfl: CFL,
             edges: Edges {
                 left: true,
@@ -216,6 +293,6 @@ impl Street {
             .collect();
         sim.set_media(&media(sim.dt, dx), &cells)?;
         let steps = (path / C / sim.dt).ceil() as usize;
-        Shot::new(sim, SOURCE, &RECEIVERS, steps, PEAK_HZ)
+        Shot::new(sim, self.source(), self.receivers(), steps, PEAK_HZ)
     }
 }

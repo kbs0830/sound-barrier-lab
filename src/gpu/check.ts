@@ -221,10 +221,10 @@ async function media(): Promise<{ checks: Check[] }> {
   const gpu = await createSolver();
   if (!gpu) throw new Error("拿不到 WebGPU 裝置");
   const checks: Check[] = [];
-  const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2 };
+  const heights = { none: 0, vertical: 3, "t-top": 3, "y-top": 3, arc: 3, berm: 1.5, hedge: 2, "berm-arc": 4.5, trees: 5 };
   try {
     for (const shape of SHAPES) {
-      const scene = { shape, height: heights[shape], absorptive: true, road: "porous" } as const;
+      const scene = { shape, height: heights[shape], absorptive: true, road: "porous", site: "ground" } as const;
       const all = await matchCpu(gpu, engine, shape, engine.loadStreet(scene, 1 / 40));
       const worst = all.filter((c) => !c.ok);
       checks.push(...(worst.length ? worst : all.filter((c) => /接收紀錄|聲壓級|p@/.test(c.name))));
