@@ -17,4 +17,8 @@ describe("靜態內容", () => {
     expect(html).not.toContain("unsafe-inline");
     expect(html).not.toMatch(/<style|\sstyle=|\son\w+=/);
   });
+
+  it("Trusted Types 直接強制，不允許建立任何政策", () => {
+    expect(html).toContain("require-trusted-types-for 'script'; trusted-types 'none'");
+  });
 });

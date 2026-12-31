@@ -1,0 +1,32 @@
+# Sound Barrier Lab
+
+> A browser-only 2D acoustic simulation (FDTD on WebGPU, low-resolution WASM fallback) that compares how noise
+> barriers, lower traffic speed, porous asphalt and trees change traffic noise at a building facade. It reports
+> relative attenuation between two plans. It is not a calibrated noise measurement and dimensions are assumptions.
+
+The interface is in Traditional Chinese by default; add `?lang=en` for English.
+
+## What the numbers mean
+
+- Line source in 2D: the road and walls are treated as infinitely long.
+- Scenarios and street dimensions are demonstration assumptions, not any real road.
+- Motorcycles, wind, temperature gradients and air absorption are not modelled.
+- Reductions above 20 dB are optimistic. Drawn walls carry about ±1 dB of error.
+- The audio preview is synthesized (125 Hz to 2 kHz) and has not been tested with listeners.
+
+## Sharing a setup
+
+The query string holds the whole setup: `site` (ground or elevated), `a` and `b` (the two plans), `floor`, `side`
+and optionally `lang=en`.
+
+## Tool for agents (WebMCP)
+
+In browsers that expose WebMCP the page registers one read-only tool, `estimate_barrier_attenuation`. Inputs:
+`wallHeight`, `sourceDistance`, `receiverDistance` and optionally `sourceHeight`, `receiverHeight`, all in metres.
+It returns Maekawa-formula attenuation at 250, 500, 1000 and 2000 Hz. This is the empirical formula only, not the
+page's wave simulation.
+
+## Source
+
+- Code (MIT): https://github.com/kbs0830/sound-barrier-lab
+- Validation, coefficients and limits (in Chinese): https://github.com/kbs0830/sound-barrier-lab/blob/main/docs/PHYSICS.md

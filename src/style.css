@@ -16,6 +16,22 @@ h3 {
   line-height: 1.3;
 }
 
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+header h1 {
+  flex: 1 1 14rem;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
 body {
   margin: 0 auto;
   max-width: 40rem;
@@ -142,7 +158,7 @@ button[aria-pressed="true"],
   outline-offset: -0.2rem;
 }
 
-:is(button, select, summary, input):focus-visible,
+:is(a, button, select, summary, input, .scroll):focus-visible,
 .choice:has(:focus-visible),
 .floor:has(:focus-visible) {
   outline: 0.2rem solid CanvasText;
@@ -178,7 +194,7 @@ button[aria-pressed="true"],
 
 .floor {
   display: grid;
-  grid-template-columns: 1.25rem 6rem 1fr 7rem;
+  grid-template-columns: 1.25rem 6rem 1fr 8.5rem;
   align-items: center;
   gap: 0.5rem;
   margin: 0;
@@ -205,8 +221,9 @@ button[aria-pressed="true"],
   background: var(--louder);
 }
 
-.floor output {
+.floor .value {
   text-align: right;
+  white-space: nowrap;
 }
 
 @media (max-width: 26rem) {
@@ -216,7 +233,7 @@ button[aria-pressed="true"],
   }
 
   .floor {
-    grid-template-columns: 1.25rem 1fr 7rem;
+    grid-template-columns: 1.25rem 1fr auto;
     gap: 0.25rem 0.5rem;
     padding: 0.5rem 0;
   }
@@ -292,6 +309,29 @@ progress {
 
 #outline .chosen {
   fill: #1f5fa8;
+}
+
+/* 黑底配色：牆與圓點的框線換成淺色才看得到 */
+#section[data-palette="contrast"] {
+  background: #000;
+
+  & #outline .solid {
+    fill: #ccc;
+  }
+
+  & #outline .wall {
+    fill: #ccc;
+    stroke: #fff;
+  }
+
+  & #outline .moving {
+    fill: #000;
+    stroke: #fff;
+  }
+
+  & .handle:focus-visible {
+    outline-color: #fff;
+  }
 }
 
 /* 圓點只有 1.25rem，按得到的範圍是 2.75rem。只有這裡不讓瀏覽器捲動，畫面其他地方照常捲 */
@@ -391,10 +431,21 @@ progress {
   padding-left: 0.75rem;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
 @media (forced-colors: active) {
   th,
   td {
     border-color: CanvasText;
+  }
+
+  button[aria-pressed="true"],
+  .choice:has(:checked) {
+    outline-color: Highlight;
   }
 
   /* 剖面圖的顏色有意義，而且底色固定是淺的，不跟著系統換 */

@@ -9,6 +9,11 @@ struct Params {
   cp: f32,
   gain: f32,
   pad: f32,
+  // 配色，值在 src/palette.ts
+  zero: vec4f,
+  positive: vec4f,
+  negative: vec4f,
+  solid: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -32,11 +37,11 @@ fn shade(in: Out) -> @location(0) vec4f {
   let y = min(u32(in.uv.y * f32(params.ny)), params.ny - 1u);
   let k = y * params.nx + x;
   if ((cells[k] & (1u << 16u)) != 0u) {
-    return vec4f(0.35, 0.35, 0.35, 1.0);
+    return vec4f(params.solid.rgb, 1.0);
   }
   let s = clamp(p[k] * params.gain, -1.0, 1.0);
   // 開根號讓弱的波也看得到；顏色只表示正負與強弱，不是分貝
   let m = sqrt(abs(s));
-  let hue = select(vec3f(0.10, 0.35, 0.75), vec3f(0.80, 0.30, 0.10), s > 0.0);
-  return vec4f(mix(vec3f(0.98), hue, m), 1.0);
+  let hue = select(params.negative.rgb, params.positive.rgb, s > 0.0);
+  return vec4f(mix(params.zero.rgb, hue, m), 1.0);
 }
