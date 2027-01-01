@@ -22,6 +22,10 @@ export const PASS_PERIOD = 3.6;
 /** 車道到接收點的水平距離（m） */
 const PASS_DISTANCE = 14;
 
+/** 鐵道：每隔多久過一列（秒）、列車多長（m）。兩個都是假設，班距是壓縮過的 */
+export const TRAIN_PERIOD = 9;
+const TRAIN_LENGTH = 40;
+
 /** 假設：四行程四缸、2000 rpm 的點火頻率。車速改變時不變，免得音高變成求解器沒有算的線索。 */
 const FIRING_HZ = 66.7;
 /** 轉速慢慢飄動的幅度與頻率，沒有這一項聽起來像電子琴（假設） */
@@ -34,6 +38,8 @@ export interface Voice {
   /** 每個頻帶裡推進噪音的能量比例（0 到 1） */
   propulsion: readonly number[];
   kmh: number;
+  /** 聲源是鐵道：一列一列通過，沒有引擎諧波 */
+  rail?: boolean;
 }
 
 const unscaledWeight = (f2: number) =>
@@ -133,7 +139,25 @@ function harmonics(): Harmonic[] {
 }
 
 /** 通過包絡的寬度參數：車速越慢，一輛車經過的聲音越長。 */
-const passWidth = (kmh: number) => (2 * Math.PI * PASS_DISTANCE * 3.6) / kmh / PASS_PERIOD;
+const passWidth = (kmh: number, period = PASS_PERIOD) => (2 * Math.PI * PASS_DISTANCE * 3.6) / kmh / period;
+
+/**
+ * 等間隔列車的能量：一列車是長 TRAIN_LENGTH 的一串點聲源，等於上面那個點聲源的式子在車長上取平均，
+ * 有封閉解，平均一樣正好是 1。phase 是列車中點的位置（0 是正前方），width 是 passWidth(kmh, TRAIN_PERIOD)。
+ */
+export function trainEnergy(phase: number, width: number): number {
+  const span = (width * TRAIN_LENGTH) / PASS_DISTANCE;
+  const k = 1 / Math.tanh(width / 2);
+  /** 上式的積分，跨過半圈時接成連續的 */
+  const sum = (x: number) => {
+    const turns = Math.round(x / (2 * Math.PI));
+    return 2 * Math.atan(k * Math.tan((x - turns * 2 * Math.PI) / 2)) + turns * 2 * Math.PI;
+  };
+  return (sum(phase + span / 2) - sum(phase - span / 2)) / span;
+}
+
+/** now、target 裡排在十個振幅後面的三個數 */
+const [ROAD_WIDTH, RAIL_WIDTH, RAIL_MIX] = [2 * BANDS, 2 * BANDS + 1, 2 * BANDS + 2];
 
 export class TrafficSynth {
   /** 限制器動作過；讀的人負責清掉 */
@@ -142,14 +166,16 @@ export class TrafficSynth {
   private readonly rate: number;
   private readonly noises: BandNoise[];
   private readonly tones = harmonics();
-  /** 前五個是雜訊、後五個是諧波的振幅，最後一個是包絡寬度 */
-  private readonly now = new Float64Array(2 * BANDS + 1);
-  private readonly step = new Float64Array(2 * BANDS + 1);
-  private readonly target = new Float64Array(2 * BANDS + 1);
+  /** 前五個是雜訊、後五個是諧波的振幅，再來是兩種包絡寬度與鐵道所占比例 */
+  private readonly now = new Float64Array(2 * BANDS + 3);
+  private readonly step = new Float64Array(2 * BANDS + 3);
+  private readonly target = new Float64Array(2 * BANDS + 3);
   private left = 0;
   private engine = 0;
   private wander = 0;
   private pass = Math.PI;
+  /** 開始後一秒多第一列車到正前方 */
+  private train = 1.7 * Math.PI;
   private sinh = 0;
   private cosh = 0;
   private gain = 1;
@@ -157,11 +183,12 @@ export class TrafficSynth {
   constructor(rate: number, seed = 1) {
     this.rate = rate;
     this.noises = BAND_HZ.map((hz, b) => new BandNoise(hz, rate, (seed * 7919 + b * 104729) | 1));
+    this.now[RAIL_WIDTH] = passWidth(50, TRAIN_PERIOD);
     this.setWidth(passWidth(50));
   }
 
   private setWidth(width: number): void {
-    this.now[2 * BANDS] = width;
+    this.now[ROAD_WIDTH] = width;
     this.sinh = Math.sinh(width);
     this.cosh = Math.cosh(width);
   }
@@ -175,7 +202,10 @@ export class TrafficSynth {
       target[b] = Math.sqrt(power * (1 - tonal));
       target[BANDS + b] = Math.sqrt(power * tonal);
     }
-    target[2 * BANDS] = voice ? passWidth(voice.kmh) : now[2 * BANDS]!;
+    const rail = voice?.rail === true;
+    target[ROAD_WIDTH] = voice && !rail ? passWidth(voice.kmh) : now[ROAD_WIDTH]!;
+    target[RAIL_WIDTH] = rail ? passWidth(voice.kmh, TRAIN_PERIOD) : now[RAIL_WIDTH]!;
+    target[RAIL_MIX] = voice ? Number(rail) : now[RAIL_MIX]!;
     this.left = Math.max(1, Math.round(seconds * this.rate));
     for (let i = 0; i < now.length; i++) step[i] = (target[i]! - now[i]!) / this.left;
   }
@@ -191,7 +221,7 @@ export class TrafficSynth {
       if (this.left > 0) {
         this.left--;
         for (let i = 0; i < now.length; i++) now[i] = this.left === 0 ? this.target[i]! : now[i]! + step[i]!;
-        this.setWidth(now[2 * BANDS]!);
+        this.setWidth(now[ROAD_WIDTH]!);
       }
       let x = 0;
       for (let b = 0; b < BANDS; b++) x += this.noises[b]!.next() * now[b]!;
@@ -206,7 +236,12 @@ export class TrafficSynth {
 
       // 等間隔車流的能量：很多個 1/(1 + (vt/d)²) 相加的封閉解，平均正好是 1
       this.pass = (this.pass + (2 * Math.PI) / (PASS_PERIOD * rate)) % (2 * Math.PI);
-      x *= Math.sqrt(this.sinh / (this.cosh - Math.cos(this.pass)));
+      this.train = (this.train + (2 * Math.PI) / (TRAIN_PERIOD * rate)) % (2 * Math.PI);
+      let energy = this.sinh / (this.cosh - Math.cos(this.pass));
+      // 換聲源時兩種包絡的能量線性混合，才不會在切換那一刻跳一下
+      const mix = now[RAIL_MIX]!;
+      if (mix > 0) energy += mix * (trainEnergy(this.train, now[RAIL_WIDTH]!) - energy);
+      x *= Math.sqrt(energy);
 
       const size = Math.abs(x);
       this.gain = Math.min(size > LIMIT ? LIMIT / size : 1, this.gain + (1 - this.gain) / (RELEASE * rate));

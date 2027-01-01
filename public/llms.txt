@@ -11,13 +11,16 @@ The interface is in Traditional Chinese by default; the English page is `en.html
 - Line source in 2D: the road and walls are treated as infinitely long.
 - Scenarios and street dimensions are demonstration assumptions, not any real road.
 - Motorcycles, wind, temperature gradients and air absorption are not modelled.
+- The rail source uses the Dutch statutory spectrum for disc-braked metro and light rail (not measured in Taiwan).
+- The 10th floor (28.5 m) usually sees the source directly over the barrier; the page says so, and differences there
+  then come from reflections and interference, not screening.
 - Reductions above 20 dB are optimistic. Drawn walls carry about ±1 dB of error.
 - The audio preview is synthesized (125 Hz to 2 kHz) and has not been tested with listeners.
 
 ## Sharing a setup
 
-The query string holds the whole setup: `site` (ground or elevated), `a` and `b` (the two plans), `floor`
-and `side`.
+The query string holds the whole setup: `site` (ground or elevated), `a` and `b` (the two plans), `floor` (10 is the 10th floor),
+`side` and optionally `src=rail`.
 
 ## Tool for agents (WebMCP)
 

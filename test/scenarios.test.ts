@@ -25,6 +25,7 @@ describe("情境", () => {
 describe("分享網址", () => {
   const custom: Setup = {
     site: "ground",
+    source: "road",
     a: { shape: "arc", height: 2.5, absorptive: true, road: "porous", kmh: 90, heavy: 0.35 },
     b: { shape: "berm-arc", height: 6, absorptive: false, road: "dense", kmh: 30, heavy: 0 },
     floor: 2,

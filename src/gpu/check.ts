@@ -4,7 +4,16 @@
 import { FREQS, HEIGHTS, defaultGeometry, maekawa } from "../analytic.ts";
 import { FADE_IN, PROCESSOR, TrafficSynth, type Voice } from "../audio/synth.ts";
 import workletUrl from "../audio/worklet.ts?worker&url";
-import { reduction, SCENARIOS, streetOf, voiceOf, type Results } from "../scenarios.ts";
+import {
+  reduction,
+  SCENARIOS,
+  streetOf,
+  voiceOf,
+  type Results,
+  type Setup,
+  type Side,
+  type Source,
+} from "../scenarios.ts";
 import { Engine, SHAPES, type ShotInfo, type Street } from "../shot.ts";
 import { attenuation, BASELINE, DX_GPU, runStreet, type Transfers } from "../street.ts";
 import { createSolver, type GpuSolver } from "./solver.ts";
@@ -413,7 +422,16 @@ async function worklet(voice: Voice): Promise<Check[]> {
   ];
 }
 
-/** 四個試聽情境：GPU 算的和 docs/data/listen.json（Rust，同格距）一致，AudioWorklet 真的會出聲。 */
+/** 鐵道聲源與十樓挑幾個情境對：高架與土堤。十樓的網格大，全跑太久。 */
+const VARIANTS: readonly { id: string; source: Source; tenth: boolean }[] = [
+  ...SCENARIOS.map(({ id }) => ({ id, source: "road" as const, tenth: false })),
+  { id: "viaduct", source: "rail", tenth: false },
+  { id: "freeway", source: "rail", tenth: false },
+  { id: "viaduct", source: "road", tenth: true },
+  { id: "freeway", source: "rail", tenth: true },
+];
+
+/** 試聽情境：GPU 算的和 docs/data/listen.json（Rust，同格距）一致，AudioWorklet 真的會出聲。 */
 async function listen(): Promise<{ checks: Check[] }> {
   const engine = await loadEngine();
   const gpu = await createSolver();
@@ -421,21 +439,22 @@ async function listen(): Promise<{ checks: Check[] }> {
   const { fine } = (await (await fetch("/docs/data/listen.json")).json()) as { fine: Record<string, Transfers> };
   const checks: Check[] = [];
   try {
-    for (const { id, setup } of SCENARIOS) {
-      const live: Results = {
-        a: (await runStreet(engine, gpu, streetOf(setup, "a"), immediately))!,
-        b: (await runStreet(engine, gpu, streetOf(setup, "b"), immediately))!,
-      };
-      const [a, b] = SCENES[id]!.map((name) => fine[name]!) as [Transfers, Transfers];
+    for (const { id, source, tenth } of VARIANTS) {
+      const setup: Setup = { ...SCENARIOS.find((s) => s.id === id)!.setup, source };
+      const run = async (side: Side) =>
+        (await runStreet(engine, gpu, { ...streetOf(setup, side), ...(tenth && { tenth }) }, immediately))!;
+      const live: Results = { a: await run("a"), b: await run("b") };
+      const prefix = `${tenth ? "tenth-" : ""}${source === "rail" ? "rail-" : ""}`;
+      const [a, b] = SCENES[id]!.map((name) => fine[prefix + name]!) as [Transfers, Transfers];
       const saved = reduction(engine, setup, { a, b });
       const now = reduction(engine, setup, live);
-      const worst = Math.max(...now.map(({ total }, floor) => Math.abs(total - saved[floor]!.total)));
+      const worst = Math.max(...now.map(({ total }, row) => Math.abs(total - saved[row]!.total)));
       checks.push({
-        name: `${id} 各樓層降幅`,
+        name: `${id}${source === "rail" ? " 鐵道" : ""}${tenth ? " 十樓" : " 各樓層"}降幅`,
         value: `${now.map(({ total }) => total.toFixed(1)).join("、")} dB(A)，和存檔最多差 ${worst.toFixed(3)}`,
         ok: worst <= 0.05,
       });
-      if (id === "viaduct") checks.push(...(await worklet(voiceOf(engine, setup, live, 0))));
+      if (id === "viaduct" && !tenth) checks.push(...(await worklet(voiceOf(engine, setup, live, 0))));
     }
     return { checks };
   } finally {

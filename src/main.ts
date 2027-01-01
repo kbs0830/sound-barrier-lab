@@ -18,6 +18,7 @@ import {
   type Results,
   type Scenario,
   type Setup,
+  type Side,
 } from "./scenarios.ts";
 import { isPalette, PALETTES, type Palette } from "./palette.ts";
 import { SectionEditor } from "./section.ts";
@@ -26,16 +27,21 @@ import {
   BANDS,
   DX_GPU,
   fits,
+  floorAt,
   FLOOR_HEIGHTS,
   HEIGHT_RANGE,
+  heightOf,
+  RAIL_SPEEDS,
+  rowOf,
   runStreet,
   SECTION,
   showStill,
+  TENTH,
   whenVisible,
   type Attenuation,
   type Transfers,
 } from "./street.ts";
-import { wallsFit, withWalls } from "./walls.ts";
+import { tenthClearance, wallsFit, withWalls } from "./walls.ts";
 import { registerWebMcp } from "./webmcp.ts";
 
 const find = <T extends Element>(selector: string) => document.querySelector<T>(selector);
@@ -183,7 +189,7 @@ let pictured = "";
 
 const keyOf = (street: Street) => `${solver ? "gpu" : "cpu"} ${JSON.stringify(street)}`;
 
-const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan) =>
+const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan, rail: boolean) =>
   [
     walls
       ? t().describeWalls(
@@ -194,9 +200,10 @@ const describe = ({ shape, height, walls, absorptive, road, kmh, heavy }: Plan) 
         ? t().shapes[shape]
         : `${t().shapes[shape]} ${height} m`,
     ...(absorptive ? [t().absorptive] : []),
-    ...(road === "porous" ? [t().porousRoad] : []),
+    // 鐵道用不到路面和大車比例
+    ...(rail ? [t().railSound] : road === "porous" ? [t().porousRoad] : []),
     `${kmh} km/h`,
-    t().heavyShare(Math.round(heavy * 100)),
+    ...(rail ? [] : [t().heavyShare(Math.round(heavy * 100))]),
   ].join(t().listSeparator);
 
 const hasDrawnWalls = ({ a, b }: Setup) => Boolean(a.walls ?? b.walls);
@@ -208,6 +215,7 @@ function readForm(): Setup {
   const data = new FormData(streetForm);
   const site = data.get("site") === "elevated" ? "elevated" : "ground";
   const chosen = SHAPES.find((name) => name === field("shape").value) ?? "none";
+  const keepFloor = setup.floor === TENTH ? TENTH : Math.min(setup.floor, FLOOR_HEIGHTS[site].length - 1);
   // 換成高架時，橋面上放不了的設施與牆拿掉
   const allowed = (plan: Plan): Plan => {
     if (plan.walls) return withWalls(plan, plan.walls.filter((wall) => wallsFit([wall], site)));
@@ -220,15 +228,16 @@ function readForm(): Setup {
       ? { shape: "walls", height: 0, walls }
       : { shape: chosen, height: Math.min(high, Math.max(low, Number(field("wall").value))) }),
     absorptive: field("absorptive").checked,
-    road: data.get("road") === "porous" ? "porous" : "dense",
+    road: field("road").value === "porous" ? "porous" : "dense",
     kmh: Number(data.get("speed")),
-    heavy: Number(data.get("heavy")) / 100,
+    heavy: Number(field("heavy").value) / 100,
   };
   return {
     site,
+    source: setup.source,
     a: allowed(setup.side === "a" ? plan : setup.a),
     b: allowed(setup.side === "b" ? plan : setup.b),
-    floor: Math.min(setup.floor, FLOOR_HEIGHTS[site].length - 1),
+    floor: keepFloor,
     side: setup.side,
   };
 }
@@ -247,6 +256,9 @@ function syncControls(): void {
   const free = shape === "none" || shape === "walls";
   wall.disabled = free;
   field("absorptive").disabled = ["none", "berm", "hedge", "trees"].includes(shape);
+  const rail = setup.source === "rail";
+  field("heavy").disabled = rail;
+  for (const input of streetForm.querySelectorAll<HTMLInputElement>('input[name="road"]')) input.disabled = rail;
   setText("#wall-value", free ? "—" : `${Number(wall.value).toFixed(1)} m`);
   setText("#heavy-value", `${field("heavy").value}%`);
 }
@@ -276,53 +288,69 @@ const less = (value: number) => {
   return Number(oneDecimal(value)) < 0 ? t().more(text) : t().less(text);
 };
 
-/** 一列一層樓，最高的在上面。列在換道路位置時才重建，不然鍵盤焦點會跑掉。 */
+const floorName = (floor: number) => (floor === TENTH ? t().tenthFloor : t().floors[floor]!);
+
+/** 一列一層樓，最高的在上面（十樓最上）。列在換道路位置時才重建，不然鍵盤焦點會跑掉。 */
 function showFloors(rows: Attenuation[] | null): void {
   const box = find<HTMLElement>("#floor-rows")!;
-  const heights = FLOOR_HEIGHTS[setup.site];
-  if (box.childElementCount !== heights.length) {
+  const floors = [...FLOOR_HEIGHTS[setup.site].keys(), TENTH];
+  if (box.childElementCount !== floors.length) {
     box.replaceChildren(
-      ...heights
-        .map((height, floor) => {
-          const label = document.createElement("label");
-          label.className = "floor";
-          const input = Object.assign(document.createElement("input"), { type: "radio", name: "floor", value: floor });
-          const name = Object.assign(document.createElement("span"), { className: "name" });
-          name.dataset["floor"] = `${floor}`;
-          name.dataset["height"] = `${height}`;
-          const track = Object.assign(document.createElement("span"), { className: "track" });
-          track.append(Object.assign(document.createElement("span"), { className: "bar" }));
-          // 不用 <output>：它是即時區域，每次重算五層都會被念一遍
-          label.append(input, name, track, Object.assign(document.createElement("span"), { className: "value" }));
-          return label;
-        })
-        .toReversed(),
+      ...floors.toReversed().map((floor) => {
+        const label = document.createElement("label");
+        label.className = "floor";
+        const input = Object.assign(document.createElement("input"), { type: "radio", name: "floor", value: floor });
+        const name = Object.assign(document.createElement("span"), { className: "name" });
+        const track = Object.assign(document.createElement("span"), { className: "track" });
+        track.append(Object.assign(document.createElement("span"), { className: "bar" }));
+        // 不用 <output>：它是即時區域，每次重算五層都會被念一遍
+        label.append(input, name, track, Object.assign(document.createElement("span"), { className: "value" }));
+        return label;
+      }),
     );
   }
   // 刻度至少 10 dB，差很小的時候不會被放大成很長的一條
   const scale = Math.max(10, ...(rows ?? []).map(({ total }) => Math.abs(total)));
   for (const label of box.children) {
     const input = label.querySelector("input")!;
-    const total = rows?.[Number(input.value)]?.total;
-    input.checked = Number(input.value) === setup.floor;
-    const name = label.querySelector<HTMLElement>(".name")!;
-    name.textContent = `${t().floors[Number(name.dataset["floor"])]} ${name.dataset["height"]} m`;
+    const floor = Number(input.value);
+    const total = rows?.[rowOf(setup.site, floor)]?.total;
+    input.checked = floor === setup.floor;
+    label.querySelector(".name")!.textContent = `${floorName(floor)} ${heightOf(setup.site, floor)} m`;
     const bar = label.querySelector<HTMLElement>(".bar")!;
     bar.style.width = `${total === undefined ? 0 : (Math.abs(total) / scale) * 100}%`;
     bar.classList.toggle("louder", (total ?? 0) < 0);
-    label.querySelector(".value")!.textContent = total === undefined ? t().computing : less(total);
+    const waiting = floor === TENTH && setup.floor !== TENTH ? t().tenthAsk : t().computing;
+    label.querySelector(".value")!.textContent = total === undefined ? waiting : less(total);
   }
 }
 
+/** 十樓的視線說明：兩邊都看得到聲源時，差值不能當成牆的效果 */
+function showTenthNote(): void {
+  const note = find<HTMLElement>("#tenth-note")!;
+  note.hidden = setup.floor !== TENTH;
+  const rail = setup.source === "rail";
+  const sights = (["a", "b"] as const).flatMap((side) => {
+    const clearance = tenthClearance(setup[side], setup.site, rail);
+    return clearance === null ? [] : [{ side: t().sides[side], clearance }];
+  });
+  const lines = sights.map(({ side, clearance }) =>
+    (clearance > 0 ? t().tenthSight : t().tenthBlocked)(side, oneDecimal(Math.abs(clearance))),
+  );
+  if (sights.length > 0 && sights.every(({ clearance }) => clearance > 0)) lines.push(t().tenthInterference);
+  setText("#tenth-note", lines.join(getLang() === "en" ? " " : "") || t().tenthOpen);
+}
+
 function showBands(rows: Attenuation[] | null): void {
-  const heights = FLOOR_HEIGHTS[setup.site];
-  const head = [t().band, ...heights.map((_, floor) => t().floors[floor]!)].map((text) =>
+  const count = rows?.length ?? FLOOR_HEIGHTS[setup.site].length;
+  const names = Array.from({ length: count }, (_, row) => floorName(floorAt(setup.site, row)));
+  const head = [t().band, ...names].map((text) =>
     Object.assign(document.createElement("th"), { scope: "col", textContent: text }),
   );
   find("#street-head")?.replaceChildren(...head);
   const row = (name: string, value: (floor: Attenuation) => number): [string, ...string[]] => [
     name,
-    ...heights.map((_, floor) => (rows ? oneDecimal(value(rows[floor]!)) : "—")),
+    ...names.map((_, i) => (rows ? oneDecimal(value(rows[i]!)) : "—")),
   ];
   fill(find("#street-rows"), [
     ...BANDS.map((freq, b) => row(`${freq} Hz`, (f) => f.bands[b]!)),
@@ -340,8 +368,14 @@ function render(): void {
   for (const input of document.querySelectorAll<HTMLInputElement>("#sides input")) {
     input.checked = input.value === setup.side;
   }
-  setText("#plan-a", describe(setup.a));
-  setText("#plan-b", describe(setup.b));
+  const rail = setup.source === "rail";
+  for (const input of document.querySelectorAll<HTMLInputElement>("#source input")) {
+    input.checked = input.value === setup.source;
+  }
+  find<HTMLElement>("#rail-note")!.hidden = !rail;
+  find<HTMLElement>("#rail-slow")!.hidden = !(rail && [setup.a, setup.b].some(({ kmh }) => kmh < RAIL_SPEEDS[0]));
+  setText("#plan-a", describe(setup.a, rail));
+  setText("#plan-b", describe(setup.b, rail));
   find<HTMLElement>("#wall-error")!.hidden = !hasDrawnWalls(setup);
   setText("#editing", t().sides[setup.side]);
   fitCanvas();
@@ -350,6 +384,7 @@ function render(): void {
   find("#reset")!.setAttribute("aria-disabled", String(scenario === home));
   const rows = engine && results ? reduction(engine, setup, results) : null;
   showFloors(rows);
+  showTenthNote();
   showBands(rows);
   find<HTMLButtonElement>("#save-card")!.disabled = !rows;
   find<HTMLInputElement>("#link")!.value = new URL(pageFor(encodeSetup(setup), getLang()), location.href).href;
@@ -388,17 +423,29 @@ function apply(next: Setup, remember = true): void {
 
 // ── 計算 ────────────────────────────────────────
 
-function lookUp(): Results | null {
-  const [a, b] = [cache.get(keyOf(streetOf(setup, "a"))), cache.get(keyOf(streetOf(setup, "b")))];
+const streetFor = (side: Side, tenth: boolean): Street => ({ ...streetOf(setup, side), ...(tenth && { tenth }) });
+
+function cached(tenth: boolean): Results | null {
+  const [a, b] = [cache.get(keyOf(streetFor("a", tenth))), cache.get(keyOf(streetFor("b", tenth)))];
   return a && b ? { a, b } : null;
 }
+
+/** 低樓層算好才有結果；十樓算過（快取裡有）就接在後面 */
+function lookUp(): Results | null {
+  const low = cached(false);
+  const high = low && cached(true);
+  return low && high ? { a: [...low.a, ...high.a], b: [...low.b, ...high.b] } : low;
+}
+
+/** 選中的樓層有沒有算出來 */
+const hasChosenFloor = (found: Results | null) => Boolean(found?.a[rowOf(setup.site, setup.floor)]);
 
 function updateStreet(): void {
   const ticket = ++streetTicket;
   const cancelled = () => ticket !== streetTicket;
   results = lookUp();
   render();
-  if (!results) delete document.documentElement.dataset["ready"];
+  if (!hasChosenFloor(results)) delete document.documentElement.dataset["ready"];
   enqueue(async () => {
     if (cancelled()) return;
     engine = await engineReady;
@@ -426,19 +473,30 @@ function updateStreet(): void {
         },
       });
     const attempt = async (): Promise<boolean> => {
-      // 正在看的那一邊最後算，畫面才會停在它的波形
-      for (const side of [setup.side === "a" ? "b" : "a", setup.side] as const) {
-        const street = streetOf(setup, side);
-        if (cache.has(keyOf(street))) continue;
-        say("#street-status", () => t().simulating(t().sides[side]));
-        bar.hidden = false;
-        const watched = solver !== null && side === setup.side;
-        // 減少動態時畫布不跟著跑，算完才放靜態圖
-        if (watched && !calm.matches) find<HTMLElement>("#wave")!.classList.remove("stale");
-        pictured = "";
-        const transfers = await run(street, watched && !calm.matches);
-        if (!transfers) return false;
-        cache.set(keyOf(street), transfers);
+      // 十樓選到了才算，而且排在低樓層後面
+      for (const tenth of setup.floor === TENTH ? [false, true] : [false]) {
+        // 正在看的那一邊最後算，畫面才會停在它的波形
+        for (const side of [setup.side === "a" ? "b" : "a", setup.side] as const) {
+          const street = streetFor(side, tenth);
+          if (cache.has(keyOf(street))) continue;
+          const slow = solver === null;
+          say("#street-status", () => {
+            const message = !tenth ? t().simulating : slow ? t().simulatingTenthSlow : t().simulatingTenth;
+            return message(t().sides[side]);
+          });
+          bar.hidden = false;
+          // 十樓的網格比畫布高，不畫
+          const watched = !tenth && solver !== null && side === setup.side;
+          // 減少動態時畫布不跟著跑，算完才放靜態圖
+          if (watched && !calm.matches) find<HTMLElement>("#wave")!.classList.remove("stale");
+          pictured = "";
+          const transfers = await run(street, watched && !calm.matches);
+          if (!transfers) return false;
+          cache.set(keyOf(street), transfers);
+        }
+        // 低樓層先顯示，不用等十樓
+        results = lookUp();
+        render();
       }
       const seen = streetOf(setup, setup.side);
       if (solver && pictured !== keyOf(seen)) {
@@ -484,7 +542,8 @@ const listener = new Listener(() => {
   find<HTMLElement>("#limited")!.hidden = false;
 });
 
-const voice = () => (engine && results ? voiceOf(engine, setup, results, Number(volume.value)) : null);
+const voice = () =>
+  engine && results && hasChosenFloor(results) ? voiceOf(engine, setup, results, Number(volume.value)) : null;
 
 function renderSound(rows: Attenuation[] | null): void {
   const { on } = listener;
@@ -493,8 +552,8 @@ function renderSound(rows: Attenuation[] | null): void {
   listenButton.setAttribute("aria-pressed", String(on));
   listenButton.textContent = on ? t().listenStop : t().listenStart;
   setText("#volume-value", `${volume.value.replace("-", "−")} dB`);
-  const total = rows?.[setup.floor]?.total;
-  const where = t().playingWhere(t().floors[setup.floor]!, t().sides[setup.side]);
+  const total = rows?.[rowOf(setup.site, setup.floor)]?.total;
+  const where = t().playingWhere(floorName(setup.floor), t().sides[setup.side]);
   if (!Listener.supported) setText("#listen-status", t().listenUnsupported);
   else if (!on) setText("#listen-status", t().muted);
   else if (total === undefined) setText("#listen-status", t().soundPending);
@@ -535,11 +594,14 @@ find("#scenarios")?.append(
     const button = Object.assign(document.createElement("button"), { type: "button", value: id });
     button.addEventListener("click", () => {
       home = SCENARIOS.find((s) => s.id === id)!;
-      apply(home.setup);
+      apply({ ...home.setup, source: setup.source });
     });
     return button;
   }),
 );
+find("#source")?.addEventListener("change", (event) => {
+  apply({ ...setup, source: (event.target as HTMLInputElement).value === "rail" ? "rail" : "road" });
+});
 find("#sides")?.addEventListener("change", (event) => {
   apply({ ...setup, side: (event.target as HTMLInputElement).value === "b" ? "b" : "a" });
 });
@@ -551,10 +613,12 @@ streetForm.addEventListener("change", () => apply(readForm()));
 
 find("#undo")?.addEventListener("click", () => {
   const last = past.pop();
-  if (last) apply({ ...last, floor: Math.min(setup.floor, FLOOR_HEIGHTS[last.site].length - 1) }, false);
+  if (!last) return;
+  const floor = setup.floor === TENTH ? TENTH : Math.min(setup.floor, FLOOR_HEIGHTS[last.site].length - 1);
+  apply({ ...last, source: setup.source, floor }, false);
 });
 find("#reset")?.addEventListener("click", () => {
-  if (scenarioOf(setup) !== home) apply({ ...home.setup, side: setup.side });
+  if (scenarioOf(setup) !== home) apply({ ...home.setup, source: setup.source, side: setup.side });
 });
 
 find("#copy")?.addEventListener("click", async () => {
@@ -572,11 +636,16 @@ find("#save-card")?.addEventListener("click", async () => {
   const scenario = scenarioOf(setup);
   const card = Object.assign(document.createElement("canvas"), CARD);
   const bars = reduction(engine, setup, results)
-    .map(({ total }, floor) => ({ label: `${t().floors[floor]} ${FLOOR_HEIGHTS[setup.site][floor]} m`, value: total }))
+    .map(({ total }, row) => {
+      const floor = floorAt(setup.site, row);
+      return { label: `${floorName(floor)} ${heightOf(setup.site, floor)} m`, value: total };
+    })
     .toReversed();
   const title = (getLang() === "en" ? scenario?.en : scenario?.zh) ?? t().cardCustom;
   try {
-    drawCard(card, { title, before: describe(setup.a), after: describe(setup.b), drawn: hasDrawnWalls(setup) }, bars);
+    const rail = setup.source === "rail";
+    const [before, after] = [describe(setup.a, rail), describe(setup.b, rail)];
+    drawCard(card, { title, before, after, drawn: hasDrawnWalls(setup) }, bars);
     await downloadCard(card, `sound-barrier-${scenario?.id ?? "custom"}.png`);
   } catch (error) {
     console.error(error);

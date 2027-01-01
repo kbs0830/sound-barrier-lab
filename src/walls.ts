@@ -2,7 +2,14 @@
 // 範圍和 crates/core/src/street.rs 的 walls_fit 相同；理由見 docs/PHYSICS.md 第 12 節。
 
 import type { Shape, Street } from "./shot.ts";
-import { HEIGHT_RANGE } from "./street.ts";
+import {
+  HEIGHT_RANGE,
+  RAIL_SOURCE_HEIGHT,
+  RECEIVER_X,
+  ROAD_Y,
+  SOURCE_X,
+  TENTH_HEIGHT,
+} from "./street.ts";
 
 /** 一段牆，厚 0.2 m。兩個數字都是 0.1 m 的整數倍，在 1/70 m 與 1/40 m 兩種格距都剛好落在格線上。 */
 export interface Wall {
@@ -33,7 +40,7 @@ const snap = (metres: number) => tenths(metres) / 10;
 export type Limit = "source" | "receiver" | "deck" | "low" | "high" | "spacing" | "fixed";
 
 export const LIMITS: Record<Limit, readonly [string, string]> = {
-  source: ["再靠近，牆就壓到車道聲源，算不準", "Too close to the source to be accurate"],
+  source: ["再靠近，牆就壓到聲源，算不準", "Too close to the source to be accurate"],
   receiver: ["再過去太靠近窗戶前的接收點，算不準", "Too close to the receivers to be accurate"],
   deck: ["牆只能立在橋面上，不能超出橋邊", "Walls must stand on the viaduct deck"],
   low: ["牆高最少 0.5 m，再矮算不準", "Minimum height is 0.5 m"],
@@ -150,4 +157,35 @@ export function outlines(plan: Plan): string[] {
     case "trees":
       return [box(-1.5, 1.5, 2, h)];
   }
+}
+
+/** 道路聲源離路面（m） */
+export const ROAD_SOURCE_HEIGHT = 0.05;
+
+/** 每種固定設施最靠車道那一側的 x（m） */
+const NEAR_EDGE: Partial<Record<Shape, number>> = {
+  vertical: -WALL_THICKNESS,
+  "t-top": -0.6,
+  "y-top": -0.75,
+  arc: -1.5,
+  "berm-arc": -1.5,
+  berm: -0.5,
+  hedge: -0.5,
+  trees: -1.5,
+};
+
+/**
+ * 十樓看聲源的視線，在設施上方還有幾公尺（負數是被擋住）。沒有設施回 null。
+ * 視線往建築一路升高，所以只要看最靠車道那一側，得到的是最小值。
+ */
+export function tenthClearance(plan: Plan, site: Site, rail: boolean): number | null {
+  const source = ROAD_Y[site] + (rail ? RAIL_SOURCE_HEIGHT : ROAD_SOURCE_HEIGHT);
+  const above = (x: number, height: number) =>
+    source + ((TENTH_HEIGHT - source) * (x - SOURCE_X)) / (RECEIVER_X - SOURCE_X) - (ROAD_Y[site] + height);
+  const near = NEAR_EDGE[plan.shape];
+  if (near !== undefined) return above(near, plan.height);
+  const walls = wallsOf(plan);
+  return walls.length === 0
+    ? null
+    : Math.min(...walls.map((wall) => above(SOURCE_X + wall.at - WALL_THICKNESS, wall.height)));
 }

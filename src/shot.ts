@@ -21,6 +21,10 @@ export interface Street {
   road: "dense" | "porous";
   /** 車道在地面，或在離地 7 m 的高架橋面 */
   site: "ground" | "elevated";
+  /** 聲源是鐵道：高度在軌頂上方 0.5 m。不寫就是道路 */
+  rail?: boolean;
+  /** 只算十樓一個接收點，網格加高。不寫就是低樓層 */
+  tenth?: boolean;
 }
 
 export type ShotInfo = Record<keyof typeof INFO, number>;
@@ -41,6 +45,7 @@ const NAMES = [
   "sbl_energy",
   "sbl_transfer",
   "sbl_emission",
+  "sbl_rail_emission",
   "sbl_propulsion_share",
 ] as const;
 
@@ -85,8 +90,9 @@ export class Engine {
     return this.loaded(this.fn.sbl_load_gate(kind));
   }
 
-  loadStreet({ shape, height, walls, absorptive, road, site }: Street, dx: number): ShotInfo {
-    const rest = [absorptive ? 1 : 0, road === "porous" ? 1 : 0, site === "elevated" ? 1 : 0, dx];
+  loadStreet({ shape, height, walls, absorptive, road, site, rail, tenth }: Street, dx: number): ShotInfo {
+    const view = (rail ? 1 : 0) | (tenth ? 2 : 0);
+    const rest = [absorptive ? 1 : 0, road === "porous" ? 1 : 0, site === "elevated" ? 1 : 0, view, dx];
     if (shape !== "walls") return this.loaded(this.fn.sbl_load_street(SHAPES.indexOf(shape), height, ...rest));
     if (!walls || walls.length > 3) throw new RangeError("場景參數超出範圍");
     const list = [0, 1, 2].flatMap((i) => (walls[i] ? [tenths(walls[i].at), tenths(walls[i].height)] : [0, 0]));
@@ -129,6 +135,11 @@ export class Engine {
   /** 每公尺車道的 A 加權聲功率級 */
   emission(kmh: number, heavy: number, band: number): number {
     return this.fn.sbl_emission(kmh, heavy, band);
+  }
+
+  /** 鐵道車輛在一個頻帶的 A 加權聲級，基準任意，只能相減 */
+  railEmission(kmh: number, band: number): number {
+    return this.fn.sbl_rail_emission(kmh, band);
   }
 
   /** 推進噪音占這個頻帶能量的比例（0 到 1） */

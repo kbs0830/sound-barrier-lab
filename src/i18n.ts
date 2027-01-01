@@ -36,10 +36,16 @@ const zh = {
   heading: "隔音牆能擋掉多少聲音",
   notice: "這是相對衰減的模擬，不是噪音計量測。",
   streetTitle: "選一個情境，看改造前後差多少",
+  sourceLegend: "聲源（A、B 共用）",
+  sourceRoad: "道路車流",
+  sourceRail: "鐵道（捷運、輕軌）",
+  railNote:
+    "鐵道聲用荷蘭法定計算法裡碟煞捷運、輕軌車的頻譜，不是台灣實測；聲源在軌頂上 0.5 m，軌頂假設和路面齊平。大車比例和路面選項用不到。道路和鐵道各自調音量，不能拿來比誰大聲。",
+  railSlow: "時速 30 km 低於這組鐵道係數的適用範圍（40 到 100），這裡是外插，只能當示意。",
   scenariosLabel: "情境",
   sectionLabel: "剖面圖，可以改牆",
   waveLabel: "聲波傳播圖",
-  hint: "拖圓點改牆：上下是高度、左右是位置，放開才重算；點空白處加一段牆。左邊圓點是車道聲源，右邊是建築。鍵盤：移到圓點後用方向鍵，按住 Shift 一次移 1 m。",
+  hint: "拖圓點改牆：上下是高度、左右是位置，放開才重算；點空白處加一段牆。左邊圓點是聲源（車道或軌道），右邊是建築。鍵盤：移到圓點後用方向鍵，按住 Shift 一次移 1 m。",
   calmNote: "已減少動態效果：不播放聲波動畫，算完後顯示聲波快到建築那一刻的靜態聲壓圖。",
   paletteLabel: "波形顏色",
   paletteDefault: "藍橙",
@@ -101,6 +107,9 @@ const zh = {
   assume7: "多孔隙鋪面只算吸音，沒有算輪胎噪音本身變小；吸音牆面的吸音係數 0.8 是假設值。",
   assume8: "試聽的聲音是合成的，只有 125 Hz 到 2 kHz 五個頻帶。每 3.6 秒過一輛「平均車」、引擎轉速固定，都是假設。",
   assume9: "試聽時 A、B 與所有樓層用同一個音量基準，切換聽到的差距就是算出來的差距。還沒有請真人做過聽感測試。",
+  assumeTenth:
+    "十樓要用加高的網格另外算，點了才算。剛性屏在這個高度和精確解最多差 0.4 dB；有地面、橋面、外牆的完整場景沒有標準答案，也沒算大氣吸收和車輛往上的指向性，只能當示意。",
+  assumeRail: "鐵道試聽是合成的寬頻噪音：每 9 秒過一列 40 m 的列車是壓縮過的假設，沒有輪軌接縫、過彎尖叫、馬達與鳴笛聲。",
   sources: "出處與驗證數字見原始碼倉庫的 docs/PHYSICS.md。",
   checkTitle: "和公式對照",
   checkGeometry: "聲源在牆前 5 m、高 0.5 m；接收點在牆後 5 m、高 1.5 m。二維模型（線聲源），沒有地面、沒有大氣吸收。",
@@ -132,6 +141,16 @@ const zh = {
     walls: "自己畫的牆",
   } satisfies Record<Shape, string>,
   floors: ["一樓", "二樓", "三樓", "四樓", "五樓"],
+  tenthFloor: "十樓",
+  tenthAsk: "點了才算",
+  tenthSight: (side: string, metres: string) => `${side}：十樓直接看得到聲源（視線比設施高 ${metres} m），擋不到直達聲。`,
+  tenthBlocked: (side: string, metres: string) => `${side}：設施擋住十樓看聲源的視線（高出視線 ${metres} m），十樓也有遮蔽。`,
+  tenthInterference: "所以表上的差值是反射和干涉造成的，不要當成牆的效果。",
+  tenthOpen: "兩個方案都沒有設施，十樓直接看得到聲源。",
+  simulatingTenth: (side: string) => `模擬十樓 ${side}（網格比較大，要多等一下）……`,
+  simulatingTenthSlow: (side: string) =>
+    `模擬十樓 ${side}（沒有 WebGPU，要等幾分鐘；低樓層的結果可以先看）……`,
+  railSound: "鐵道聲",
   sides: { a: "A 改造前", b: "B 改造後" } satisfies Record<Side, string>,
   describeWalls: (name: string, walls: string[]) => `${name}（${walls.join("；")}）`,
   describeWall: (at: number, height: number) => `離聲源 ${at} m 高 ${height} m`,
@@ -215,10 +234,17 @@ const en: Messages = {
   heading: "How much noise does a barrier block?",
   notice: "This is a simulation of relative attenuation, not a calibrated noise measurement.",
   streetTitle: "Pick a scenario and compare before and after",
+  sourceLegend: "Sound source (shared by A and B)",
+  sourceRoad: "Road traffic",
+  sourceRail: "Rail (metro, light rail)",
+  railNote:
+    "Rail uses the spectrum for disc-braked metro and light-rail stock from the Dutch statutory method, not measurements from Taiwan. The source is 0.5 m above the rail head, which is assumed level with the road. Heavy-vehicle share and road surface do not apply. Road and rail are each set to their own volume, so do not compare their loudness.",
+  railSlow:
+    "30 km/h is below the range of these rail coefficients (40 to 100), so this is an extrapolation and only indicative.",
   scenariosLabel: "Scenarios",
   sectionLabel: "Cross-section with editable walls",
   waveLabel: "Sound wave field",
-  hint: "Drag a handle to move a wall or change its height; it recalculates when you let go. Tap an empty spot to add a wall. The dot on the left is the traffic lane, the building is on the right. Keyboard: focus a handle and use the arrow keys; Shift moves 1 m.",
+  hint: "Drag a handle to move a wall or change its height; it recalculates when you let go. Tap an empty spot to add a wall. The dot on the left is the source (road or track), the building is on the right. Keyboard: focus a handle and use the arrow keys; Shift moves 1 m.",
   calmNote:
     "Reduced motion: the wave animation is off. When the run finishes you see a still pressure picture of the moment the wave nears the building.",
   paletteLabel: "Wave colours",
@@ -292,6 +318,10 @@ const en: Messages = {
     "The sound is synthesized, 125 Hz to 2 kHz in five bands. One average vehicle every 3.6 s and a fixed engine speed are assumptions.",
   assume9:
     "A, B and every floor share one loudness reference, so the difference you hear is the calculated one. It has not been tested with listeners.",
+  assumeTenth:
+    "The 10th floor needs a taller grid and is calculated only when you pick it. For a rigid screen the solver is within 0.4 dB of the exact solution at that height. There is no reference answer for the full scene with ground, deck and facade, and air absorption and upward vehicle directivity are not modelled, so treat it as indicative.",
+  assumeRail:
+    "The rail preview is synthesized broadband noise. A 40 m train every 9 s is a compressed assumption; there are no rail joints, curve squeal, motors or horns.",
   sources: "Sources and validation figures are in docs/PHYSICS.md in the source repository (written in Chinese).",
   checkTitle: "Check against theory",
   checkGeometry:
@@ -324,6 +354,18 @@ const en: Messages = {
     walls: "drawn walls",
   },
   floors: ["1F", "2F", "3F", "4F", "5F"],
+  tenthFloor: "10F",
+  tenthAsk: "pick to run",
+  tenthSight: (side, metres) =>
+    `${side}: the 10th floor sees the source directly (line of sight ${metres} m above the barrier), so the direct sound is not blocked.`,
+  tenthBlocked: (side, metres) =>
+    `${side}: the barrier blocks the 10th floor's view of the source (it rises ${metres} m above the line of sight), so that floor is screened too.`,
+  tenthInterference: "The differences shown therefore come from reflections and interference, not from screening.",
+  tenthOpen: "Neither plan has a barrier; the 10th floor sees the source directly.",
+  simulatingTenth: (side) => `Simulating 10F, ${side} (larger grid, takes longer)…`,
+  simulatingTenthSlow: (side) =>
+    `Simulating 10F, ${side} (without WebGPU this takes a few minutes; lower floors are already shown)…`,
+  railSound: "rail source",
   sides: { a: "A before", b: "B after" },
   describeWalls: (name, walls) => `${name} (${walls.join("; ")})`,
   describeWall: (at, height) => `${at} m from source, ${height} m high`,
