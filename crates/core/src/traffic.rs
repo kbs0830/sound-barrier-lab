@@ -87,3 +87,22 @@ pub fn emission(kmh: f64, heavy: f64) -> Option<[f64; 5]> {
         sum_db([share(&LIGHT, 1.0 - heavy), share(&HEAVY, heavy)])
     }))
 }
+
+/// 鐵道聲源：荷蘭 Reken- en meetvoorschrift geluid 2012 附件 IV 表 3.1 的第 7 類車（碟煞的捷運與輕軌），
+/// 125 Hz–2 kHz 的 a、b。官方公報 Staatscourant 2012, 11810。不是台灣實測。見 docs/PHYSICS.md 第 14 節。
+pub const RAIL_A: [f64; 5] = [62.0, 53.0, 57.0, 37.0, 36.0];
+pub const RAIL_B: [f64; 5] = [7.0, 18.0, 18.0, 31.0, 30.0];
+/// 這組係數適用的車速；上限是第 7 類的最高速。
+pub const RAIL_SPEEDS: (f64, f64) = (40.0, 100.0);
+/// 畫面上最慢可以選 30 km/h，低於適用範圍，是外插，畫面會註明。
+const RAIL_EXTRAPOLATE_FROM: f64 = 30.0;
+
+/// a + b·log10(v)，這組數字本身已經是 A 加權。車流量那一項（10·log10 Q）前後相減會消掉，沒有放。
+pub fn rail_emission(kmh: f64) -> Option<[f64; 5]> {
+    if !(RAIL_EXTRAPOLATE_FROM..=RAIL_SPEEDS.1).contains(&kmh) {
+        return None;
+    }
+    Some(std::array::from_fn(|band| {
+        RAIL_A[band] + RAIL_B[band] * kmh.log10()
+    }))
+}

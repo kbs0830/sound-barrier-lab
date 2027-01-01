@@ -9,8 +9,8 @@ use sbl_core::scenario::{
     pulse_sim, random_sim, spreading_shot,
 };
 use sbl_core::shot::Shot;
-use sbl_core::street::{Road, Shape, Site, Street, Wall};
-use sbl_core::traffic::{A_WEIGHT, emission, propulsion_share};
+use sbl_core::street::{Road, Shape, Site, Street, View, Wall};
+use sbl_core::traffic::{A_WEIGHT, emission, propulsion_share, rail_emission};
 use sbl_core::{C, CFL, Error};
 use std::cell::RefCell;
 
@@ -75,7 +75,16 @@ pub extern "C" fn sbl_load_gate(kind: u32) -> u32 {
     })
 }
 
-/// 街道剖面。shape 依 `Shape::ALL` 的順序；road：0 密級配、1 多孔隙；elevated：0 地面道路、1 高架。成功回 1。
+/// `view` 的位元：1 鐵道聲源、2 十樓接收點。
+fn view(bits: u32) -> View {
+    View {
+        rail: bits & 1 != 0,
+        tenth: bits & 2 != 0,
+    }
+}
+
+/// 街道剖面。shape 依 `Shape::ALL` 的順序；road：0 密級配、1 多孔隙；elevated：0 地面道路、1 高架。
+/// bits 見 `view`。成功回 1。
 #[unsafe(no_mangle)]
 pub extern "C" fn sbl_load_street(
     shape: u32,
@@ -83,12 +92,13 @@ pub extern "C" fn sbl_load_street(
     absorptive: u32,
     road: u32,
     elevated: u32,
+    bits: u32,
     dx: f64,
 ) -> u32 {
     let Some(&shape) = Shape::ALL.get(shape as usize) else {
         return load(Err(Error::OutOfRange));
     };
-    load(street(shape, height, absorptive, road, elevated).shot(dx))
+    load(street(shape, height, absorptive, road, elevated).shot_view(dx, view(bits)))
 }
 
 fn street(shape: Shape, height: f64, absorptive: u32, road: u32, elevated: u32) -> Street {
@@ -118,11 +128,12 @@ pub extern "C" fn sbl_load_walls(
     absorptive: u32,
     road: u32,
     elevated: u32,
+    bits: u32,
     dx: f64,
 ) -> u32 {
     let walls = [(at1, h1), (at2, h2), (at3, h3)]
         .map(|(at, height)| (height > 0).then_some(Wall { at, height }));
-    load(street(Shape::Walls(walls), 0.0, absorptive, road, elevated).shot(dx))
+    load(street(Shape::Walls(walls), 0.0, absorptive, road, elevated).shot_view(dx, view(bits)))
 }
 
 /// 場景的數字。0 nx、1 ny、2 步數、3 接收點數、4 dt、5 dx、6 與 7 是速度與聲壓的更新係數。
@@ -212,6 +223,14 @@ pub extern "C" fn sbl_emission(kmh: f64, heavy: f64, band: u32) -> f64 {
         (Some(levels), Some(weight)) => levels[band] + weight,
         _ => f64::NAN,
     }
+}
+
+/// 鐵道車輛的 A 加權聲級（dB，基準任意）。車速 30–100 km/h，超出範圍回 NaN。
+#[unsafe(no_mangle)]
+pub extern "C" fn sbl_rail_emission(kmh: f64, band: u32) -> f64 {
+    rail_emission(kmh)
+        .and_then(|levels| levels.get(band as usize).copied())
+        .unwrap_or(f64::NAN)
 }
 
 /// 推進噪音占這個頻帶能量的比例（0 到 1）；超出範圍回 NaN。

@@ -2,7 +2,7 @@
 
 import { getLang, t } from "./i18n.ts";
 import type { Plan, Setup, Side } from "./scenarios.ts";
-import { FACADE_X, FLOOR_HEIGHTS, RECEIVER_X, ROAD_Y, SECTION, SOURCE_X } from "./street.ts";
+import { FACADE_X, FLOOR_HEIGHTS, RAIL_SOURCE_HEIGHT, RECEIVER_X, ROAD_Y, SECTION, SOURCE_X } from "./street.ts";
 import {
   FIXED_AT,
   fixedHeight,
@@ -61,6 +61,7 @@ export class SectionEditor {
   private site: Setup["site"] = "ground";
   private side: Side = "a";
   private floor = 0;
+  private rail = false;
   private draft: Draft | null = null;
   private dragging = false;
   private timer = 0;
@@ -88,6 +89,7 @@ export class SectionEditor {
       if (setup.side !== this.side || setup.site !== this.site) this.say("");
     }
     [this.plan, this.site, this.side, this.floor] = [plan, setup.site, setup.side, setup.floor];
+    this.rail = setup.source === "rail";
     this.draw();
   }
 
@@ -149,7 +151,8 @@ export class SectionEditor {
           transform: `translate(0 ${road})`,
         }),
       ),
-      make("circle", "source", { cx: SOURCE_X, cy: road + 0.2, r: 0.2 }),
+      // 道路聲源其實貼著路面，圓點畫高一點才看得到；鐵道畫在實際高度
+      make("circle", "source", { cx: SOURCE_X, cy: road + (this.rail ? RAIL_SOURCE_HEIGHT : 0.2), r: 0.2 }),
       ...FLOOR_HEIGHTS[this.site].map((y, floor) =>
         make("circle", floor === this.floor ? "ear chosen" : "ear", { cx: RECEIVER_X, cy: y, r: 0.18 }),
       ),

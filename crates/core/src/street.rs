@@ -19,6 +19,10 @@ pub const DECK_THICKNESS: f64 = 1.0;
 /// 高架旁的建築多算到五樓。
 pub const RECEIVERS_ELEVATED: [(f64, f64); 5] =
     [(9.0, 1.5), (9.0, 4.5), (9.0, 7.5), (9.0, 10.5), (9.0, 13.5)];
+/// 十樓窗戶（1.5 + 9 × 3 m）。網格要加高很多，所以另外跑，不和低樓層一起。理由與檢查見 docs/PHYSICS.md 第 13 節。
+pub const RECEIVER_TENTH: [(f64, f64); 1] = [(9.0, 28.5)];
+/// 鐵道聲源在軌頂上方 0.5 m；軌頂假設和路面（橋面）齊平。見 docs/PHYSICS.md 第 14 節。
+pub const RAIL_SOURCE_HEIGHT: f64 = 0.5;
 /// 路面到這裡為止，再往右是一般硬鋪面。
 pub const KERB_X: f64 = -1.5;
 /// 牆體厚度。
@@ -33,6 +37,7 @@ pub const PATH_OPEN: f64 = 90.0;
 const LEFT: f64 = -7.0;
 const TOP: f64 = 9.5;
 const TOP_ELEVATED: f64 = 15.5;
+const TOP_TENTH: f64 = 30.5;
 /// T、Y 型頂往兩邊各伸出多少。
 const CAP_REACH: f64 = 0.5;
 const ARC_RADIUS: f64 = 1.5;
@@ -151,6 +156,13 @@ pub enum Road {
     Dense,
     /// 多孔隙瀝青
     Porous,
+}
+
+/// 同一個剖面的另一種算法：聲源換成鐵道、或接收點換成十樓。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct View {
+    pub rail: bool,
+    pub tenth: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -308,14 +320,22 @@ impl Street {
 
     /// 建好模擬（還沒跑）。
     pub fn shot(&self, dx: f64) -> Result<Shot, Error> {
+        self.shot_view(dx, View::default())
+    }
+
+    pub fn shot_view(&self, dx: f64, view: View) -> Result<Shot, Error> {
         let path = match self.shape {
             Shape::None => PATH_OPEN,
             _ => PATH,
         };
-        self.shot_with_path(dx, path)
+        self.shot_view_with_path(dx, path, view)
     }
 
     pub fn shot_with_path(&self, dx: f64, path: f64) -> Result<Shot, Error> {
+        self.shot_view_with_path(dx, path, View::default())
+    }
+
+    pub fn shot_view_with_path(&self, dx: f64, path: f64, view: View) -> Result<Shot, Error> {
         let (low, high) = self.shape.heights();
         let height_ok = match &self.shape {
             Shape::None => true,
@@ -332,6 +352,7 @@ impl Street {
             x1: FACADE_X + 4.0 * dx,
             y0: -2.0 * dx,
             y1: match self.site {
+                _ if view.tenth => TOP_TENTH,
                 Site::Ground => TOP,
                 Site::Elevated => TOP_ELEVATED,
             },
@@ -352,6 +373,16 @@ impl Street {
             .collect();
         sim.set_media(&media(sim.dt, dx), &cells)?;
         let steps = (path / C / sim.dt).ceil() as usize;
-        Shot::new(sim, self.source(), self.receivers(), steps, PEAK_HZ)
+        let source = if view.rail {
+            (SOURCE.0, self.road_y() + RAIL_SOURCE_HEIGHT)
+        } else {
+            self.source()
+        };
+        let receivers: &[(f64, f64)] = if view.tenth {
+            &RECEIVER_TENTH
+        } else {
+            self.receivers()
+        };
+        Shot::new(sim, source, receivers, steps, PEAK_HZ)
     }
 }

@@ -19,10 +19,10 @@
 ## What It Does / 核心功能
 
 - **2D wave simulation (WebGPU FDTD + PML)** — propagation, reflection and barrier diffraction in five octave bands (125 Hz–2 kHz), with a low-resolution WASM fallback.
-- **Listening preview (Web Audio `AudioWorklet`)** — pick a floor and hear synthesized tyre and engine noise before and after a lower speed, porous asphalt, straight, T-top or curved barriers, or a row of trees.
+- **Listening preview (Web Audio `AudioWorklet`)** — pick a floor and hear synthesized road or rail noise before and after a lower speed, porous asphalt, straight, T-top or curved barriers, or a row of trees.
 - **Validation** — the solver was checked against the exact half-plane diffraction solution and the Maekawa formula before any interactive claim; figures and limits are in [docs/PHYSICS.md](docs/PHYSICS.md).
 - **Client-side only** — no backend; shareable scenario URLs and downloadable A/B result cards.
-- **Chinese and English** — Traditional Chinese by default, `?lang=en` for English.
+- **Chinese and English** — Traditional Chinese by default, `en.html` for English (old `?lang=en` links still work).
 
 ## 目前狀態
 
@@ -30,7 +30,9 @@
 - 做完：四個情境（降速、高架旁 T 型牆、土堤＋弧形牆、一排樹）的 A／B 比較、各樓層降幅、戴耳機試聽、分享網址與結果圖卡（[issue 3](https://github.com/kbs0830/sound-barrier-lab/issues/3)）。試聽是相對衰減的模擬，不是校正過的分貝計，也還沒有請真人做過聽感測試。
 - 做完：在剖面圖上直接改牆。拖圓點改高度與位置、點空白處加一段（最多 3 段直立牆），也可以用方向鍵或數字欄位；A、B 方案都能改，可以復原。土堤、T 型頂這些設施只能改高度，位置固定。
 - 做完：中英介面、鍵盤操作、波形的色盲友善與高對比配色、減少動態時的靜態聲壓圖（需要 WebGPU）、CSP、`llms.txt`、唯讀 WebMCP 工具（[issue 4](https://github.com/kbs0830/sound-barrier-lab/issues/4)）。在 Windows 的 Chrome 159 用 axe-core 檢查過中英、深淺色、1280／390／320 px 與 forced-colors，沒有違規；這個檢查還沒放進 CI。螢幕報讀軟體沒有實測。
-- 還沒做：十樓、鐵道聲、雙耳（方向感）試聽；手機實機、Safari、Firefox 沒有測。
+- 做完：十樓（點了才算）與鐵道聲源（issue 3）。十樓大多直接看得到聲源（貼著聲源的高牆例外），畫面會逐方案講明差值是反射干涉還是遮蔽；鐵道頻譜來自荷蘭法定計算法，不是台灣實測。
+- 做完：英文分享頁 `en.html` 與英文分享圖（issue 4）。
+- 還沒做：雙耳（方向感）試聽；手機實機、Safari、Firefox 沒有測。
 - 驗證數字、係數出處、哪些是假設、量到的幀率：[docs/PHYSICS.md](docs/PHYSICS.md)。
 
 ## 怎麼跑
@@ -47,7 +49,7 @@ pnpm check:gpu    # 用本機 Chrome 跑 WebGPU 對照、門檻、效能（需�
 
 部署時可以設定的東西：
 
-- `SITE_URL=https://你的網址/ pnpm build`：加上 `hreflang`、`og:url` 與分享圖。沒設就不輸出任何絕對網址。社群爬蟲不跑 JavaScript，分享卡一律是中文版。
+- `SITE_URL=https://你的網址/ pnpm build`：加上 `hreflang`、`og:url` 與分享圖。沒設就不輸出任何絕對網址。社群爬蟲不跑 JavaScript，所以英文是另一個頁面：分享 `en.html` 出現英文卡，分享首頁（含舊的 `?lang=en` 連結）出現中文卡。
 - [public/_headers](public/_headers)：COOP、CORP、`frame-ancestors` 這類只能走標頭的規則。要靜態主機認得這個檔案才會生效（GitHub Pages 不會套用）；主要的 CSP 與 Trusted Types 寫在頁面的 `<meta>`，不靠主機。
 - WebMCP 工具 `estimate_barrier_attenuation` 只回 Maekawa 公式的估算。規格還在變，只在開了實驗功能的 Chrome 159 呼叫成功過；沒有這個 API 的瀏覽器不受影響。
 

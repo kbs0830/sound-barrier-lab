@@ -1,10 +1,19 @@
 // 離線把試聽的聲音算出來，用獨立寫的 A 加權濾波器量聲級，和求解器的 dB(A) 差比較。
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { aWeight, LIMIT, PASS_PERIOD, RAMP, TrafficSynth, type Voice } from "../src/audio/synth.ts";
+import {
+  aWeight,
+  LIMIT,
+  PASS_PERIOD,
+  RAMP,
+  TRAIN_PERIOD,
+  trainEnergy,
+  TrafficSynth,
+  type Voice,
+} from "../src/audio/synth.ts";
 import { LOUDEST, reduction, SCENARIOS, voiceOf, type Results, type Setup } from "../src/scenarios.ts";
 import { Engine } from "../src/shot.ts";
-import type { Transfers } from "../src/street.ts";
+import { floorAt, type Transfers } from "../src/street.ts";
 
 // 每一項要合成好幾十秒的聲音，慢的機器會超過預設的 5 秒
 vi.setConfig({ testTimeout: 60_000 });
@@ -181,5 +190,76 @@ describe("聽力安全", () => {
     expect(during).toBeLessThanOrEqual(steady * 1.05);
     expect(change).toBeLessThan(2e-4);
     expect(change).toBeLessThan(hard / 100 + 1e-7);
+  });
+});
+
+describe("鐵道與十樓的試聽", () => {
+  const SCENES: Record<string, readonly [string, string]> = {
+    boulevard: ["ground-none", "ground-none"],
+    viaduct: ["elevated-vertical-1", "elevated-t-top-3"],
+    freeway: ["ground-none", "ground-berm-arc-4.5"],
+    trees: ["ground-none", "ground-trees-5"],
+  };
+  /** 低樓層後面接十樓，和頁面的排法相同 */
+  const results = (id: string, prefix: string): Results => {
+    const [a, b] = SCENES[id]!.map((name) => [...fine[`${prefix}${name}`]!, ...fine[`tenth-${prefix}${name}`]!]);
+    return { a: a!, b: b! };
+  };
+
+  it("列車的能量包絡在一個班距裡平均是 1，而且恆為正", () => {
+    for (const width of [0.09, 0.4, 1.2]) {
+      let [sum, low] = [0, Infinity];
+      const points = 20_000;
+      for (let i = 0; i < points; i++) {
+        const value = trainEnergy((2 * Math.PI * i) / points, width);
+        sum += value;
+        low = Math.min(low, value);
+      }
+      expect(sum / points, `${width}`).toBeCloseTo(1, 6);
+      expect(low).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(SCENARIOS)("$zh 換成鐵道（含十樓）：試聽差距和求解器相差 1 dB 內", ({ id, setup }) => {
+    const found = results(id, "rail-");
+    const rail: Setup = { ...setup, source: "rail" };
+    reduction(engine, rail, found).forEach(({ total }, row) => {
+      const [a, b] = (["a", "b"] as const).map((side, i) =>
+        play(voiceOf(engine, at(rail, side, floorAt(rail.site, row)), found, 0), 2 * TRAIN_PERIOD, 2 * row + i + 1),
+      );
+      const heard = levelA(a!.out) - levelA(b!.out);
+      console.log(`${id} 鐵道 ${floorAt(rail.site, row) + 1} 樓：求解器 ${total.toFixed(2)}、試聽 ${heard.toFixed(2)} dB(A)`);
+      expect(Math.abs(heard - total), `第 ${row} 列`).toBeLessThanOrEqual(1);
+      expect(a!.limited || b!.limited, "音量最大時限制器也不動作").toBe(false);
+    });
+  });
+
+  it("道路和鐵道互換沒有爆音", () => {
+    const { setup } = SCENARIOS[2]!;
+    const voices = (["road", "rail"] as const).map((source) =>
+      voiceOf(engine, { ...setup, source }, results("freeway", source === "rail" ? "rail-" : ""), 0),
+    );
+    for (const [from, to] of [voices, voices.toReversed()]) {
+      let [steady, during, change] = [0, 0, 0];
+      for (let k = 0; k < 16; k++) {
+        const run = (first: Voice, seconds: number | null) => {
+          const synth = new TrafficSynth(RATE, 5);
+          synth.set(first);
+          synth.render(new Float32Array(4000 + k * 27_011));
+          if (seconds !== null) synth.set(to!, seconds);
+          const out = new Float32Array(Math.round(RAMP * RATE));
+          synth.render(out);
+          return out;
+        };
+        const [kept, arrived, smooth] = [run(from!, null), run(to!, null), run(from!, RAMP)];
+        // 兩種聲源的高頻多寡不同，基準取前後兩種穩定聲音裡跳動較大的那個
+        steady = Math.max(steady, jump(kept), jump(arrived));
+        during = Math.max(during, jump(smooth));
+        change = Math.max(change, Math.abs(smooth[0]! - kept[0]!));
+      }
+      console.log(`換聲源：穩定時最大跳動 ${steady.toFixed(4)}、切換中 ${during.toFixed(4)}、切換瞬間多出 ${change.toExponential(1)}`);
+      expect(during).toBeLessThanOrEqual(steady * 1.05);
+      expect(change).toBeLessThan(2e-4);
+    }
   });
 });

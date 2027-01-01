@@ -7,6 +7,21 @@ import type { Engine, Shape, Street } from "./shot.ts";
 export const BANDS = [125, 250, 500, 1000, 2000] as const;
 /** 各樓層接收點離地高度（m）。和 crates/core/src/street.rs 相同。 */
 export const FLOOR_HEIGHTS = { ground: [1.5, 4.5, 7.5], elevated: [1.5, 4.5, 7.5, 10.5, 13.5] } as const;
+/** 樓層用「幾樓 − 1」表示。十樓要加高網格另外算，不在 FLOOR_HEIGHTS 裡 */
+export const TENTH = 9;
+export const TENTH_HEIGHT = 28.5;
+
+/** 這層樓在傳遞量裡是第幾列；十樓接在低樓層後面 */
+export const rowOf = (site: Street["site"], floor: number) => (floor === TENTH ? FLOOR_HEIGHTS[site].length : floor);
+/** rowOf 反過來 */
+export const floorAt = (site: Street["site"], row: number) => (row === FLOOR_HEIGHTS[site].length ? TENTH : row);
+export const heightOf = (site: Street["site"], floor: number) =>
+  floor === TENTH ? TENTH_HEIGHT : FLOOR_HEIGHTS[site][floor]!;
+
+/** 鐵道聲源離軌頂的高度（m）；軌頂假設和路面齊平。和 crates/core/src/street.rs 相同 */
+export const RAIL_SOURCE_HEIGHT = 0.5;
+/** 鐵道係數適用的車速；比下限慢是外插 */
+export const RAIL_SPEEDS = [40, 100] as const;
 
 /** 驗證過的格距（2 kHz 一個波長 12 格） */
 export const DX_GPU = 1 / 70;
@@ -47,8 +62,10 @@ export const ROAD_Y = { ground: 0, elevated: 7 } as const;
 
 export interface Traffic {
   kmh: number;
-  /** 大車比例，0 到 1 */
+  /** 大車比例，0 到 1。鐵道用不到 */
   heavy: number;
+  /** 聲源是鐵道 */
+  rail?: boolean;
 }
 
 /** 比較的基準車流 */
@@ -66,15 +83,22 @@ export interface Attenuation {
 
 export const sumDb = (levels: number[]) => 10 * Math.log10(levels.reduce((sum, l) => sum + 10 ** (l / 10), 0));
 
+/** 一個頻帶的 A 加權聲源聲級。道路與鐵道的基準不同，兩種之間不能相減 */
+export const emissionOf = (
+  engine: Pick<Engine, "emission" | "railEmission">,
+  { kmh, heavy, rail }: Traffic,
+  band: number,
+) => (rail ? engine.railEmission(kmh, band) : engine.emission(kmh, heavy, band));
+
 /** 改造後比改造前（預設是基準車流），每個接收點少多少。車速改變時只要重算這裡，不用重跑波動。 */
 export function attenuation(
-  engine: Pick<Engine, "emission">,
+  engine: Pick<Engine, "emission" | "railEmission">,
   baseline: Transfers,
   current: Transfers,
   traffic: Traffic,
   from: Traffic = BASE_TRAFFIC,
 ): Attenuation[] {
-  const spectrum = ({ kmh, heavy }: Traffic) => BANDS.map((_, b) => engine.emission(kmh, heavy, b));
+  const spectrum = (of: Traffic) => BANDS.map((_, b) => emissionOf(engine, of, b));
   const [before, after] = [spectrum(from), spectrum(traffic)];
   return baseline.map((base, r) => {
     const was = base.map((t, b) => t + before[b]!);
