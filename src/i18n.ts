@@ -8,15 +8,24 @@ import type { Shape } from "./shot.ts";
 
 export type Lang = "zh-TW" | "en";
 
-/** 語言寫在網址的 lang 參數；沒有或不認得就是中文，舊的分享網址照樣開。 */
-export const langOf = (query: string): Lang => (new URLSearchParams(query).get("lang") === "en" ? "en" : "zh-TW");
+/**
+ * 語言看網址的 lang 參數；沒寫就看開的是哪一頁（en.html 的 <html lang="en">）。
+ * 舊的分享網址（沒有 lang，或 ?lang=en）照樣開。
+ */
+export function langOf(query: string, page = "zh-TW"): Lang {
+  const asked = new URLSearchParams(query).get("lang") ?? page;
+  return asked === "en" ? "en" : "zh-TW";
+}
 
-/** 換掉網址參數裡的語言，其他參數不動。預設語言不寫進網址。 */
-export function withLang(query: string, lang: Lang): string {
+/**
+ * 這個語言的網址（相對於目前頁面）。英文是另一個檔案 en.html，分享時爬蟲才讀得到英文的標題和圖：
+ * 爬蟲不跑 JavaScript，也拿不到依參數改過的頁面。其他參數不動。
+ */
+export function pageFor(query: string, lang: Lang): string {
   const params = new URLSearchParams(query);
-  if (lang === "en") params.set("lang", "en");
-  else params.delete("lang");
-  return params.toString();
+  params.delete("lang");
+  const rest = params.toString();
+  return `${lang === "en" ? "en.html" : "./"}${rest && `?${rest}`}`;
 }
 
 const zh = {

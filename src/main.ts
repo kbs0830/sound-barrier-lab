@@ -3,7 +3,7 @@ import { chooseBackend, type Route } from "./backend.ts";
 import { compute, simulateWith, type Result, type Simulate } from "./engine.ts";
 import { createSolver, type GpuSolver } from "./gpu/solver.ts";
 import { CARD, downloadCard, drawCard, oneDecimal } from "./card.ts";
-import { getLang, langOf, setLang, t, withLang, type TextKey } from "./i18n.ts";
+import { getLang, langOf, pageFor, setLang, t, type TextKey } from "./i18n.ts";
 import { Listener } from "./listen.ts";
 import {
   decodeSetup,
@@ -40,7 +40,7 @@ import { registerWebMcp } from "./webmcp.ts";
 
 const find = <T extends Element>(selector: string) => document.querySelector<T>(selector);
 
-setLang(langOf(location.search));
+setLang(langOf(location.search, document.documentElement.lang));
 
 function setText(selector: string, text: string): void {
   const element = find(selector);
@@ -352,10 +352,7 @@ function render(): void {
   showFloors(rows);
   showBands(rows);
   find<HTMLButtonElement>("#save-card")!.disabled = !rows;
-  const url = new URL(location.href);
-  url.search = withLang(encodeSetup(setup), getLang());
-  url.hash = "";
-  find<HTMLInputElement>("#link")!.value = url.href;
+  find<HTMLInputElement>("#link")!.value = new URL(pageFor(encodeSetup(setup), getLang()), location.href).href;
   renderSound(rows);
 }
 
@@ -383,7 +380,7 @@ function apply(next: Setup, remember = true): void {
   }
   setup = next;
   home = scenarioOf(setup) ?? home;
-  history.replaceState(null, "", `?${withLang(encodeSetup(setup), getLang())}`);
+  history.replaceState(null, "", pageFor(encodeSetup(setup), getLang()));
   say("#share-status", () => "");
   writeForm();
   updateStreet();
@@ -614,8 +611,7 @@ function applyStatic(): void {
 /** 原地換語言：情境、復原紀錄、試聽都不動，網址只改 lang */
 langButton.addEventListener("click", () => {
   setLang(getLang() === "en" ? "zh-TW" : "en");
-  const query = withLang(location.search, getLang());
-  history.replaceState(null, "", query ? `?${query}` : location.pathname);
+  history.replaceState(null, "", pageFor(location.search, getLang()));
   applyStatic();
   for (const [selector, text] of live) setText(selector, text());
   editor.relabel();

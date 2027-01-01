@@ -4,7 +4,7 @@
 > barriers, lower traffic speed, porous asphalt and trees change traffic noise at a building facade. It reports
 > relative attenuation between two plans. It is not a calibrated noise measurement and dimensions are assumptions.
 
-The interface is in Traditional Chinese by default; add `?lang=en` for English.
+The interface is in Traditional Chinese by default; the English page is `en.html`.
 
 ## What the numbers mean
 
@@ -16,8 +16,8 @@ The interface is in Traditional Chinese by default; add `?lang=en` for English.
 
 ## Sharing a setup
 
-The query string holds the whole setup: `site` (ground or elevated), `a` and `b` (the two plans), `floor`, `side`
-and optionally `lang=en`.
+The query string holds the whole setup: `site` (ground or elevated), `a` and `b` (the two plans), `floor`
+and `side`.
 
 ## Tool for agents (WebMCP)
 
