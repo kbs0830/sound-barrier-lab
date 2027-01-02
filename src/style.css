@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light dark;
+  background: Canvas; /* 跟瀏覽器預設同色；寫明了檢查工具才讀得到深色底 */
   font-family: system-ui, "Noto Sans TC", sans-serif;
   line-height: 1.6;
   --bar: light-dark(#1f5fa8, #7db3f0);

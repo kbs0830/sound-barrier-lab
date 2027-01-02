@@ -29,7 +29,7 @@
 - 做完：CPU 版 2D FDTD 的物理驗證（[issue 1](https://github.com/kbs0830/sound-barrier-lab/issues/1)）；WebGPU 求解器、隔音設施與路面介質、車流頻譜、各樓層頻帶衰減（[issue 2](https://github.com/kbs0830/sound-barrier-lab/issues/2)）。沒有 WebGPU 時退回 WASM 低解析度版。
 - 做完：四個情境（降速、高架旁 T 型牆、土堤＋弧形牆、一排樹）的 A／B 比較、各樓層降幅、戴耳機試聽、分享網址與結果圖卡（[issue 3](https://github.com/kbs0830/sound-barrier-lab/issues/3)）。試聽是相對衰減的模擬，不是校正過的分貝計，也還沒有請真人做過聽感測試。
 - 做完：在剖面圖上直接改牆。拖圓點改高度與位置、點空白處加一段（最多 3 段直立牆），也可以用方向鍵或數字欄位；A、B 方案都能改，可以復原。土堤、T 型頂這些設施只能改高度，位置固定。
-- 做完：中英介面、鍵盤操作、波形的色盲友善與高對比配色、減少動態時的靜態聲壓圖（需要 WebGPU）、CSP、`llms.txt`、唯讀 WebMCP 工具（[issue 4](https://github.com/kbs0830/sound-barrier-lab/issues/4)）。在 Windows 的 Chrome 159 用 axe-core 檢查過中英、深淺色、1280／390／320 px 與 forced-colors，沒有違規；這個檢查還沒放進 CI。螢幕報讀軟體沒有實測。
+- 做完：中英介面、鍵盤操作、波形的色盲友善與高對比配色、減少動態時的靜態聲壓圖（需要 WebGPU）、CSP、`llms.txt`、唯讀 WebMCP 工具（[issue 4](https://github.com/kbs0830/sound-barrier-lab/issues/4)）。CI 用真 Chrome 跑正式建置：axe-core（中英、深淺色、390／1440 px、forced-colors 與操作後的狀態）、只用鍵盤的主要流程、320 px 不左右捲、沒有 console 錯誤與 CSP 違規。CI 的機器沒有顯示卡，只測得到 WASM 路線；WebGPU 路線要在有顯示卡的電腦上跑同一組檢查。螢幕報讀軟體沒有實測。
 - 做完：十樓（點了才算）與鐵道聲源（issue 3）。十樓大多直接看得到聲源（貼著聲源的高牆例外），畫面會逐方案講明差值是反射干涉還是遮蔽；鐵道頻譜來自荷蘭法定計算法，不是台灣實測。
 - 做完：英文分享頁 `en.html` 與英文分享圖（issue 4）。
 - 還沒做：雙耳（方向感）試聽；手機實機、Safari、Firefox 沒有測。
@@ -45,6 +45,13 @@ pnpm dev          # 本機開發伺服器
 pnpm test         # 前端測試
 pnpm typecheck && pnpm lint && pnpm build
 pnpm check:gpu    # 用本機 Chrome 跑 WebGPU 對照、門檻、效能（需要顯示卡）
+```
+
+瀏覽器檢查要裝 Google Chrome。先 `pnpm build`，再照 [ci.yml](.github/workflows/ci.yml) 的 `browser` 工作裝好 `e2e/` 的套件，然後：
+
+```sh
+node e2e/e2e.mjs  e2e/node_modules/playwright-core
+node e2e/a11y.mjs e2e/node_modules/playwright-core e2e/node_modules/@axe-core/playwright   # 後面可以加截圖資料夾
 ```
 
 部署時可以設定的東西：
