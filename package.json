@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "build:wasm": "node scripts/build-wasm.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src test scripts vite.config.ts",
+    "lint": "oxlint src test scripts e2e vite.config.ts",
     "test": "vitest run",
     "check:gpu": "node scripts/gpu-check.mjs"
   },

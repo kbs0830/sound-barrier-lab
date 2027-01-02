@@ -43,6 +43,30 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: npm ci --prefix e2e --ignore-scripts --no-audit --no-fund
+      # 版面是用中文量的，runner 沒有中文字型。
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      # runner 沒有顯示卡：只測得到 WASM 路線，WebGPU 路線會印出略過。
+      - run: |
+          google-chrome --version
+          modules="$PWD/e2e/node_modules"
+          node e2e/e2e.mjs "$modules/playwright-core"
+          node e2e/a11y.mjs "$modules/playwright-core" "$modules/@axe-core/playwright"
+
   deny:
     runs-on: ubuntu-latest
     timeout-minutes: 30
