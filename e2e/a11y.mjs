@@ -113,4 +113,5 @@ for (const [why, targets] of unsure) console.log(`      ${why}：${targets.size}
 const grouped = Map.groupBy(violations, (v) => v.split("｜")[1]);
 for (const [what, list] of grouped) console.log(`違規  ${what}（${list.length} 次，例如 ${list[0].split("｜")[0]}）`);
 assert.equal(grouped.size, 0, `${grouped.size} 種違規`);
+assert.equal(unsure.get("color-contrast")?.size ?? 0, 0, "有文字判不了對比");
 console.log("通過  沒有違規");
